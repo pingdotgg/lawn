@@ -8,10 +8,12 @@ import { getIdentity, requireTeamAccess } from "./auth";
 import {
   getStripePriceIdForPlan,
   getTeamStorageUsedBytes,
+  getTeamSubscription,
   getTeamSubscriptionState,
   hasActiveTeamSubscriptionStatus,
   normalizeStoredTeamPlan,
   resolvePlanFromStripePriceId,
+  selectTeamSubscription,
   TEAM_PLAN_MONTHLY_PRICE_USD,
   TEAM_PLAN_STORAGE_LIMIT_BYTES,
   type TeamPlan,
@@ -84,10 +86,7 @@ export const createSubscriptionCheckout = action({
       throw new Error("Only team owners can manage billing.");
     }
 
-    const existingSubscription = await ctx.runQuery(
-      components.stripe.public.getSubscriptionByOrgId,
-      { orgId: args.teamId },
-    );
+    const existingSubscription = await getTeamSubscription(ctx, team);
 
     if (existingSubscription && hasActiveTeamSubscriptionStatus(existingSubscription.status)) {
       throw new Error(
@@ -187,11 +186,16 @@ export const reconcileTeamSubscription = action({
     const teamSubscriptions = subscriptions.data.filter(
       (subscription) => subscription.metadata.orgId === team._id,
     );
-    const newestFirst = [...teamSubscriptions].sort((a, b) => b.created - a.created);
-    const subscription =
-      newestFirst.find((candidate) => candidate.id === team.stripeSubscriptionId) ??
-      newestFirst.find((candidate) => hasActiveTeamSubscriptionStatus(candidate.status)) ??
-      newestFirst[0];
+    const subscription = selectTeamSubscription(
+      teamSubscriptions
+        .sort((a, b) => a.created - b.created)
+        .map((candidate) => ({
+          stripeSubscriptionId: candidate.id,
+          status: candidate.status,
+          subscription: candidate,
+        })),
+      team.stripeSubscriptionId,
+    )?.subscription;
 
     if (!subscription) {
       return { status: "not_found" as const };
@@ -248,10 +252,7 @@ export const createCustomerPortalSession = action({
       throw new Error("Only team owners can manage billing.");
     }
 
-    const existingSubscription = await ctx.runQuery(
-      components.stripe.public.getSubscriptionByOrgId,
-      { orgId: args.teamId },
-    );
+    const existingSubscription = await getTeamSubscription(ctx, team);
 
     const stripeCustomerId = team.stripeCustomerId ?? existingSubscription?.stripeCustomerId;
 
@@ -286,10 +287,7 @@ export const updateTeamSubscriptionPlan = action({
       throw new Error("Only team owners can manage billing.");
     }
 
-    const existingSubscription = await ctx.runQuery(
-      components.stripe.public.getSubscriptionByOrgId,
-      { orgId: args.teamId },
-    );
+    const existingSubscription = await getTeamSubscription(ctx, team);
 
     const stripeSubscriptionId =
       existingSubscription?.stripeSubscriptionId ?? team.stripeSubscriptionId;
