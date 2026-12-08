@@ -1,7 +1,8 @@
+import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { components } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
-import { MutationCtx, QueryCtx } from "./_generated/server";
+import { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 
 export type TeamPlan = "basic" | "pro";
 
@@ -54,20 +55,51 @@ export function hasActiveTeamSubscriptionStatus(status: string | undefined | nul
 
 type BillingCtx = QueryCtx | MutationCtx;
 
-export async function getTeamSubscriptionByOrgId(ctx: BillingCtx, teamId: Id<"teams">) {
-  return await ctx.runQuery(components.stripe.public.getSubscriptionByOrgId, {
-    orgId: teamId,
+type StripeSubscriptionRecord = NonNullable<
+  FunctionReturnType<typeof components.stripe.public.getSubscription>
+>;
+
+/**
+ * Picks the subscription that governs a team's access from all of its Stripe
+ * component records. A team can accumulate several (for example a canceled
+ * subscription followed by a new one), so an active record always wins, with
+ * the subscription linked on the team row breaking ties, then the newest.
+ * `subscriptions` must be in creation order, as Convex returns them.
+ */
+export function selectTeamSubscription<
+  T extends Pick<StripeSubscriptionRecord, "stripeSubscriptionId" | "status">,
+>(subscriptions: readonly T[], linkedStripeSubscriptionId: string | undefined): T | null {
+  const newestFirst = [...subscriptions].reverse();
+  const isLinked = (subscription: T) =>
+    subscription.stripeSubscriptionId === linkedStripeSubscriptionId;
+  const isActive = (subscription: T) => hasActiveTeamSubscriptionStatus(subscription.status);
+
+  return (
+    newestFirst.find((subscription) => isActive(subscription) && isLinked(subscription)) ??
+    newestFirst.find(isActive) ??
+    newestFirst.find(isLinked) ??
+    newestFirst[0] ??
+    null
+  );
+}
+
+/** Loads the Stripe subscription that governs a team's access, from any Convex function. */
+export async function getTeamSubscription(
+  ctx: Pick<QueryCtx | ActionCtx, "runQuery">,
+  team: { _id: Id<"teams">; stripeSubscriptionId?: string },
+) {
+  const subscriptions = await ctx.runQuery(components.stripe.public.listSubscriptionsByOrgId, {
+    orgId: team._id,
   });
+  return selectTeamSubscription(subscriptions, team.stripeSubscriptionId);
 }
 
 export async function getTeamSubscriptionState(ctx: BillingCtx, teamId: Id<"teams">) {
-  const [team, subscription] = await Promise.all([
-    ctx.db.get(teamId),
-    getTeamSubscriptionByOrgId(ctx, teamId),
-  ]);
+  const team = await ctx.db.get(teamId);
   if (!team) {
     throw new Error("Team not found");
   }
+  const subscription = await getTeamSubscription(ctx, team);
 
   const subscriptionPlan = resolvePlanFromStripePriceId(subscription?.priceId);
   const plan = subscriptionPlan ?? normalizeStoredTeamPlan(team.plan);
