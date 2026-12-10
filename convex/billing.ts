@@ -6,11 +6,13 @@ import { action, query } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { getIdentity, requireTeamAccess } from "./auth";
 import {
+  DELETE_WITH_SUBSCRIPTION_MESSAGE,
   getStripePriceIdForPlan,
   getTeamStorageUsedBytes,
   getTeamSubscription,
   getTeamSubscriptionState,
   hasActiveTeamSubscriptionStatus,
+  isLiveStripeSubscriptionStatus,
   normalizeStoredTeamPlan,
   resolvePlanFromStripePriceId,
   selectTeamSubscription,
@@ -61,6 +63,47 @@ function getSubscriptionSyncData(
     priceId: item?.price.id ?? fallback!.priceId,
     metadata: subscription.metadata ?? {},
   };
+}
+
+async function listStripeCustomerSubscriptions(stripeCustomerId: string) {
+  const subscriptions = await stripe.subscriptions.list({
+    customer: stripeCustomerId,
+    status: "all",
+    limit: 100,
+  });
+  return subscriptions.data;
+}
+
+/**
+ * Guards actions that require a team to have no billing (starting checkout,
+ * deleting the team). Asks Stripe directly, because the webhook-synced copy in
+ * Convex can lag, and throws `liveSubscriptionMessage` if any subscription is
+ * still live. Then expires the customer's open checkout sessions so an older
+ * checkout tab cannot complete into a second subscription. Returns every
+ * subscription the customer has ever had.
+ */
+async function assertNoLiveStripeBilling(
+  stripeCustomerId: string,
+  liveSubscriptionMessage: string,
+) {
+  const subscriptions = await listStripeCustomerSubscriptions(stripeCustomerId);
+
+  if (subscriptions.some((subscription) => isLiveStripeSubscriptionStatus(subscription.status))) {
+    throw new Error(liveSubscriptionMessage);
+  }
+
+  const openSessions = await stripe.checkout.sessions.list({
+    customer: stripeCustomerId,
+    status: "open",
+    limit: 100,
+  });
+  // Expiring fails if a session completed after the list, which correctly
+  // aborts instead of creating a second subscription.
+  await Promise.all(
+    openSessions.data.map((session) => stripe.checkout.sessions.expire(session.id)),
+  );
+
+  return subscriptions;
 }
 
 export const createSubscriptionCheckout = action({
@@ -122,10 +165,17 @@ export const createSubscriptionCheckout = action({
 
     const stripePriceId = getStripePriceIdForPlan(args.plan);
 
-    const shouldStartTrial = !existingSubscription && !team.stripeSubscriptionId;
+    const pastSubscriptions = await assertNoLiveStripeBilling(
+      stripeCustomerId,
+      "This team already has a subscription. Use Manage subscription to change or cancel it.",
+    );
+
+    const shouldStartTrial =
+      pastSubscriptions.length === 0 && !existingSubscription && !team.stripeSubscriptionId;
 
     const sessionParams: Stripe.Checkout.SessionCreateParams = {
       mode: "subscription",
+      customer: stripeCustomerId,
       line_items: [{ price: stripePriceId, quantity: 1 }],
       success_url: args.successUrl,
       cancel_url: args.cancelUrl,
@@ -144,15 +194,33 @@ export const createSubscriptionCheckout = action({
       },
     };
 
-    if (stripeCustomerId) {
-      sessionParams.customer = stripeCustomerId;
-    }
-
     const session = await stripe.checkout.sessions.create(sessionParams);
     return {
       sessionId: session.id,
       url: session.url,
     };
+  },
+});
+
+/**
+ * Deletes a team and everything in it. Checks Stripe first, since deleting the
+ * team removes the only in-app way to cancel its billing, and expires any open
+ * checkout so it cannot start a subscription for a team that no longer exists.
+ */
+export const deleteTeam = action({
+  args: { teamId: v.id("teams") },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const team = await ctx.runQuery(api.teams.get, { teamId: args.teamId });
+    if (!team) throw new Error("Team not found");
+    if (team.role !== "owner") throw new Error("Only team owners can delete a team.");
+
+    if (team.stripeCustomerId) {
+      await assertNoLiveStripeBilling(team.stripeCustomerId, DELETE_WITH_SUBSCRIPTION_MESSAGE);
+    }
+
+    await ctx.runMutation(internal.teams.deleteTeamData, { teamId: args.teamId });
+    return null;
   },
 });
 
@@ -178,22 +246,15 @@ export const reconcileTeamSubscription = action({
       return { status: "no_customer" as const };
     }
 
-    const subscriptions = await stripe.subscriptions.list({
-      customer: team.stripeCustomerId,
-      status: "all",
-      limit: 100,
-    });
-    const teamSubscriptions = subscriptions.data.filter(
-      (subscription) => subscription.metadata.orgId === team._id,
-    );
+    const teamSubscriptions = (await listStripeCustomerSubscriptions(team.stripeCustomerId))
+      .filter((subscription) => subscription.metadata.orgId === team._id)
+      .sort((a, b) => a.created - b.created);
     const subscription = selectTeamSubscription(
-      teamSubscriptions
-        .sort((a, b) => a.created - b.created)
-        .map((candidate) => ({
-          stripeSubscriptionId: candidate.id,
-          status: candidate.status,
-          subscription: candidate,
-        })),
+      teamSubscriptions.map((candidate) => ({
+        stripeSubscriptionId: candidate.id,
+        status: candidate.status,
+        subscription: candidate,
+      })),
       team.stripeSubscriptionId,
     )?.subscription;
 
@@ -201,26 +262,31 @@ export const reconcileTeamSubscription = action({
       return { status: "not_found" as const };
     }
 
-    const syncData = getSubscriptionSyncData(subscription);
-    const existingSubscription = await ctx.runQuery(components.stripe.public.getSubscription, {
-      stripeSubscriptionId: subscription.id,
-    });
-
-    if (existingSubscription) {
-      await ctx.runMutation(components.stripe.private.handleSubscriptionUpdated, {
-        stripeSubscriptionId: syncData.stripeSubscriptionId,
-        status: syncData.status,
-        currentPeriodEnd: syncData.currentPeriodEnd,
-        cancelAtPeriodEnd: syncData.cancelAtPeriodEnd,
-        cancelAt: syncData.cancelAt,
-        quantity: syncData.quantity,
-        priceId: syncData.priceId,
-        metadata: syncData.metadata,
+    // Sync every subscription, not just the governing one, so a duplicate
+    // that missed its webhook still shows up in the billing warning.
+    for (const candidate of teamSubscriptions) {
+      const syncData = getSubscriptionSyncData(candidate);
+      const existingSubscription = await ctx.runQuery(components.stripe.public.getSubscription, {
+        stripeSubscriptionId: candidate.id,
       });
-    } else {
-      await ctx.runMutation(components.stripe.private.handleSubscriptionCreated, syncData);
+
+      if (existingSubscription) {
+        await ctx.runMutation(components.stripe.private.handleSubscriptionUpdated, {
+          stripeSubscriptionId: syncData.stripeSubscriptionId,
+          status: syncData.status,
+          currentPeriodEnd: syncData.currentPeriodEnd,
+          cancelAtPeriodEnd: syncData.cancelAtPeriodEnd,
+          cancelAt: syncData.cancelAt,
+          quantity: syncData.quantity,
+          priceId: syncData.priceId,
+          metadata: syncData.metadata,
+        });
+      } else {
+        await ctx.runMutation(components.stripe.private.handleSubscriptionCreated, syncData);
+      }
     }
 
+    const syncData = getSubscriptionSyncData(subscription);
     await ctx.runMutation(internal.billing.syncTeamSubscriptionFromWebhook, {
       orgId: team._id,
       stripeCustomerId: syncData.stripeCustomerId,
@@ -385,6 +451,7 @@ export const getTeamBilling = query({
     stripeSubscriptionId: v.union(v.string(), v.null()),
     stripePriceId: v.union(v.string(), v.null()),
     currentPeriodEnd: v.union(v.number(), v.null()),
+    liveSubscriptionCount: v.number(),
     role: teamRoleValidator,
     canManageBilling: v.boolean(),
   }),
@@ -407,6 +474,7 @@ export const getTeamBilling = query({
         subscription?.stripeSubscriptionId ?? subscriptionState.team.stripeSubscriptionId ?? null,
       stripePriceId: subscription?.priceId ?? subscriptionState.team.stripePriceId ?? null,
       currentPeriodEnd: subscription?.currentPeriodEnd ?? null,
+      liveSubscriptionCount: subscriptionState.liveSubscriptionCount,
       role: membership.role,
       canManageBilling: membership.role === "owner",
     };
