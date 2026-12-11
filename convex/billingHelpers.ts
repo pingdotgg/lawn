@@ -53,6 +53,18 @@ export function hasActiveTeamSubscriptionStatus(status: string | undefined | nul
   return status === "active" || status === "trialing" || status === "past_due";
 }
 
+export const DELETE_WITH_SUBSCRIPTION_MESSAGE =
+  "Cannot delete a team with a live subscription. Cancel billing first in team settings.";
+
+/**
+ * True for any Stripe subscription that is not finished: it is billing now
+ * (active, past_due, unpaid), will bill later (trialing, paused), or can still
+ * become active (incomplete). A team must never have more than one of these.
+ */
+export function isLiveStripeSubscriptionStatus(status: string | undefined | null): boolean {
+  return typeof status === "string" && status !== "canceled" && status !== "incomplete_expired";
+}
+
 type BillingCtx = QueryCtx | MutationCtx;
 
 type StripeSubscriptionRecord = NonNullable<
@@ -99,13 +111,20 @@ export async function getTeamSubscriptionState(ctx: BillingCtx, teamId: Id<"team
   if (!team) {
     throw new Error("Team not found");
   }
-  const subscription = await getTeamSubscription(ctx, team);
+  const subscriptions = await ctx.runQuery(components.stripe.public.listSubscriptionsByOrgId, {
+    orgId: team._id,
+  });
+  const subscription = selectTeamSubscription(subscriptions, team.stripeSubscriptionId);
 
   const subscriptionPlan = resolvePlanFromStripePriceId(subscription?.priceId);
   const plan = subscriptionPlan ?? normalizeStoredTeamPlan(team.plan);
   const hasActiveSubscription = hasActiveTeamSubscriptionStatus(subscription?.status);
+  // More than one means the team is being double billed and needs cleanup.
+  const liveSubscriptionCount = subscriptions.filter((candidate) =>
+    isLiveStripeSubscriptionStatus(candidate.status),
+  ).length;
 
-  return { team, subscription, plan, hasActiveSubscription };
+  return { team, subscription, plan, hasActiveSubscription, liveSubscriptionCount };
 }
 
 export async function getTeamStorageUsedBytes(ctx: BillingCtx, teamId: Id<"teams">) {
