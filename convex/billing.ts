@@ -65,13 +65,17 @@ function getSubscriptionSyncData(
   };
 }
 
+/** Every subscription on a Stripe customer, newest first, across all pages. */
 async function listStripeCustomerSubscriptions(stripeCustomerId: string) {
-  const subscriptions = await stripe.subscriptions.list({
+  const subscriptions: Stripe.Subscription[] = [];
+  for await (const subscription of stripe.subscriptions.list({
     customer: stripeCustomerId,
     status: "all",
     limit: 100,
-  });
-  return subscriptions.data;
+  })) {
+    subscriptions.push(subscription);
+  }
+  return subscriptions;
 }
 
 /**
@@ -86,16 +90,18 @@ async function assertNoLiveStripeBilling(
   stripeCustomerId: string,
   liveSubscriptionMessage: string,
 ) {
-  const openSessions = await stripe.checkout.sessions.list({
+  // Read every page before expiring, so expiring cannot shift the pagination.
+  const openSessionIds: string[] = [];
+  for await (const session of stripe.checkout.sessions.list({
     customer: stripeCustomerId,
     status: "open",
     limit: 100,
-  });
+  })) {
+    openSessionIds.push(session.id);
+  }
   // Expiring fails if a session completed after the list, which correctly
   // aborts instead of creating a second subscription.
-  await Promise.all(
-    openSessions.data.map((session) => stripe.checkout.sessions.expire(session.id)),
-  );
+  await Promise.all(openSessionIds.map((id) => stripe.checkout.sessions.expire(id)));
 
   // Listed only after expiring, so a session that completed before the expire
   // shows up here as a live subscription.
