@@ -76,22 +76,16 @@ async function listStripeCustomerSubscriptions(stripeCustomerId: string) {
 
 /**
  * Guards actions that require a team to have no billing (starting checkout,
- * deleting the team). Asks Stripe directly, because the webhook-synced copy in
- * Convex can lag, and throws `liveSubscriptionMessage` if any subscription is
- * still live. Then expires the customer's open checkout sessions so an older
- * checkout tab cannot complete into a second subscription. Returns every
- * subscription the customer has ever had.
+ * deleting the team). First expires the customer's open checkout sessions so
+ * an older checkout tab cannot complete into a second subscription. Then asks
+ * Stripe directly, because the webhook-synced copy in Convex can lag, and
+ * throws `liveSubscriptionMessage` if any subscription is still live. Returns
+ * every subscription the customer has ever had.
  */
 async function assertNoLiveStripeBilling(
   stripeCustomerId: string,
   liveSubscriptionMessage: string,
 ) {
-  const subscriptions = await listStripeCustomerSubscriptions(stripeCustomerId);
-
-  if (subscriptions.some((subscription) => isLiveStripeSubscriptionStatus(subscription.status))) {
-    throw new Error(liveSubscriptionMessage);
-  }
-
   const openSessions = await stripe.checkout.sessions.list({
     customer: stripeCustomerId,
     status: "open",
@@ -102,6 +96,14 @@ async function assertNoLiveStripeBilling(
   await Promise.all(
     openSessions.data.map((session) => stripe.checkout.sessions.expire(session.id)),
   );
+
+  // Listed only after expiring, so a session that completed before the expire
+  // shows up here as a live subscription.
+  const subscriptions = await listStripeCustomerSubscriptions(stripeCustomerId);
+
+  if (subscriptions.some((subscription) => isLiveStripeSubscriptionStatus(subscription.status))) {
+    throw new Error(liveSubscriptionMessage);
+  }
 
   return subscriptions;
 }
