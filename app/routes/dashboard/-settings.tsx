@@ -70,7 +70,7 @@ export default function TeamSettingsPage() {
 
   const { context, team, members, billing } = useSettingsData({ teamSlug });
   const updateTeam = useMutation(api.teams.update);
-  const deleteTeam = useMutation(api.teams.deleteTeam);
+  const deleteTeam = useAction(api.billing.deleteTeam);
   const createSubscriptionCheckout = useAction(api.billing.createSubscriptionCheckout);
   const createCustomerPortalSession = useAction(api.billing.createCustomerPortalSession);
   const updateTeamSubscriptionPlan = useAction(api.billing.updateTeamSubscriptionPlan);
@@ -85,6 +85,7 @@ export default function TeamSettingsPage() {
   const [isOpeningPortal, setIsOpeningPortal] = useState(false);
   const [billingError, setBillingError] = useState<string | null>(null);
   const [billingNotice, setBillingNotice] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const prewarmTeamIntentHandlers = useRoutePrewarmIntent(() => {
     if (!team?.slug) return;
     return prewarmTeam(convex, { teamSlug: team.slug });
@@ -159,7 +160,8 @@ export default function TeamSettingsPage() {
   const isTrialing = subscriptionStatus === "trialing";
   const hasPortalAccess = isOwner && Boolean(billing?.stripeCustomerId);
   const currentPlanLabel = hasActiveSubscription ? planConfig.label : "Unpaid";
-  const canDeleteTeam = isOwner && !hasActiveSubscription;
+  const liveSubscriptionCount = billing?.liveSubscriptionCount ?? 0;
+  const canDeleteTeam = isOwner && liveSubscriptionCount === 0;
 
   const storageUsed = billing?.storageUsedBytes ?? 0;
   const storageLimit = planConfig.storageLimitBytes;
@@ -178,12 +180,7 @@ export default function TeamSettingsPage() {
   };
 
   const handleDeleteTeam = async () => {
-    if (hasActiveSubscription) {
-      setBillingError(
-        "Cancel the team's active subscription in billing before deleting this team.",
-      );
-      return;
-    }
+    setDeleteError(null);
 
     if (
       !confirm(
@@ -199,7 +196,7 @@ export default function TeamSettingsPage() {
       await deleteTeam({ teamId: team._id });
       navigate({ to: dashboardHomePath() });
     } catch (error) {
-      console.error("Failed to delete team:", error);
+      setDeleteError(error instanceof Error ? error.message : "Unable to delete team.");
     }
   };
 
@@ -464,6 +461,13 @@ export default function TeamSettingsPage() {
                 })}
               </div>
 
+              {isOwner && liveSubscriptionCount > 1 && (
+                <p className="mt-4 border-2 border-[#dc2626] p-3 text-sm font-bold text-[#dc2626]">
+                  This team has {liveSubscriptionCount} live subscriptions and may be billed for
+                  each. Use Manage subscription to cancel the extras.
+                </p>
+              )}
+
               {hasPortalAccess && (
                 <Button
                   variant="outline"
@@ -545,6 +549,9 @@ export default function TeamSettingsPage() {
                     ? "Permanently remove this team, all projects, and videos."
                     : "Cancel the active subscription before deleting this team."}
                 </p>
+                {deleteError && (
+                  <p className="mt-1 text-xs font-bold text-[#dc2626]">{deleteError}</p>
+                )}
               </div>
               <Button
                 variant="destructive"

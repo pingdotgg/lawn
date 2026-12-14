@@ -9,7 +9,7 @@ import {
   requireUser,
   requireTeamAccess,
 } from "./auth";
-import { getTeamSubscriptionState } from "./billingHelpers";
+import { DELETE_WITH_SUBSCRIPTION_MESSAGE, getTeamSubscriptionState } from "./billingHelpers";
 import { deleteVideoAndDependents } from "./videos";
 
 function normalizedEmail(value: string) {
@@ -416,15 +416,15 @@ export const leave = mutation({
   },
 });
 
-export const deleteTeam = mutation({
+/** Deletes a team's data. Only `billing.deleteTeam` calls this, after checking Stripe. */
+export const deleteTeamData = internalMutation({
   args: { teamId: v.id("teams") },
+  returns: v.null(),
   handler: async (ctx, args) => {
     await requireTeamAccess(ctx, args.teamId, "owner");
     const subscriptionState = await getTeamSubscriptionState(ctx, args.teamId);
-    if (subscriptionState.hasActiveSubscription) {
-      throw new Error(
-        "Cannot delete a team with an active subscription. Cancel billing first in team settings.",
-      );
+    if (subscriptionState.liveSubscriptionCount > 0) {
+      throw new Error(DELETE_WITH_SUBSCRIPTION_MESSAGE);
     }
 
     // Delete all team members
@@ -466,6 +466,7 @@ export const deleteTeam = mutation({
     }
 
     await ctx.db.delete(args.teamId);
+    return null;
   },
 });
 
