@@ -10,21 +10,21 @@ export type Json = Record<string, unknown>;
 
 export function object(value: unknown): Json {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Unexpected response from lawn. Try lawn update.");
+    throw new Error("Unexpected response from lawn. Try lawn self-update.");
   }
   return { ...value };
 }
 
 export function text(value: unknown): string {
   if (typeof value !== "string" || !value) {
-    throw new Error("Missing field in lawn's response. Try lawn update.");
+    throw new Error("Missing field in lawn's response. Try lawn self-update.");
   }
   return value;
 }
 
 export function number(value: unknown): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error("Missing field in lawn's response. Try lawn update.");
+    throw new Error("Missing field in lawn's response. Try lawn self-update.");
   }
   return value;
 }

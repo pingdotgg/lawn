@@ -45,7 +45,10 @@ async function run([name, ...args]: string[]) {
   if (!name || name === "--help" || name === "-h") return help();
   if (name === "help") return help(args[0]);
   if (!isCommand(name)) throw new Error("Unknown command. Run lawn --help or lawn skill.");
-  if (args.includes("--help") || args.includes("-h")) return help(name);
+  // Only before "--": after it, "--help" is the user's own text.
+  const terminator = args.indexOf("--");
+  const options = terminator === -1 ? args : args.slice(0, terminator);
+  if (options.includes("--help") || options.includes("-h")) return help(name);
 
   const { positionals, values } = parse(name, args);
   const [first = "", second = ""] = positionals;
