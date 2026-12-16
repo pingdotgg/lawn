@@ -92,18 +92,27 @@ async function uploadParts(token: string, video: string, path: string, plan: Jso
     const signed = object(await request("upload-parts", { video, partNumbers: batch }, token));
     const queue = Array.isArray(signed.parts) ? signed.parts.map(object) : [];
 
+    // When one part gives up, the others finish the part they are sending and
+    // take no more. Only then is the failure reported, so nothing keeps
+    // uploading after the command has said it failed.
+    let failure: { error: unknown } | undefined;
     await Promise.all(
       Array.from({ length: Math.min(PART_CONCURRENCY, queue.length) }, async () => {
-        for (let next = queue.shift(); next; next = queue.shift()) {
+        for (let next = queue.shift(); next && !failure; next = queue.shift()) {
           const partNumber = number(next.partNumber);
           const offset = (partNumber - 1) * partSize;
-          const etag = await putPart(text(next.url), file.slice(offset, offset + partSize));
-          done.push({ partNumber, etag });
-          uploaded += 1;
-          report();
+          try {
+            const etag = await putPart(text(next.url), file.slice(offset, offset + partSize));
+            done.push({ partNumber, etag });
+            uploaded += 1;
+            report();
+          } catch (error) {
+            failure ??= { error };
+          }
         }
       }),
     );
+    if (failure) throw failure.error;
   }
   return done.sort((a, b) => a.partNumber - b.partNumber);
 }
