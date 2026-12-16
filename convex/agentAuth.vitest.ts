@@ -503,3 +503,44 @@ test("a refresh cannot widen a read-only grant, and never outlives its connectio
     }),
   ).toEqual({ status: "rotated", access: "read", accessExpiresAt: connectionExpiresAt });
 });
+
+test("revoking a person cuts off every connection and approval they hold", async () => {
+  const { t, videoId } = await seed();
+  const cli = await connect(t, OWNER, "full");
+  const other = await connect(t, VIEWER, "full");
+
+  // An approval the owner granted that has not been redeemed yet.
+  const code = generateSecret();
+  const exchangeHash = await hashSecret(generateSecret());
+  await t.mutation(internal.agentAuth.begin, {
+    approvalHash: await hashSecret(code),
+    exchangeHash,
+    name: "lawn CLI · pending",
+  });
+  await t.withIdentity(OWNER).mutation(api.agentAuth.answerApproval, {
+    code,
+    decision: { allow: true, access: "full" },
+  });
+
+  expect(await t.mutation(internal.agentAuth.revokeUser, { userId: OWNER.subject })).toEqual({
+    connections: 1,
+    grants: 1,
+  });
+
+  expect(
+    await t.mutation(internal.agentAuth.authenticate, { accessHash: cli.accessHash }),
+  ).toBeNull();
+  expect(
+    await t.mutation(internal.agentAuth.exchange, {
+      exchangeHash,
+      accessHash: await hashSecret(generateSecret()),
+    }),
+  ).toEqual({ status: "expired" });
+  // Nobody else is affected.
+  expect(
+    await t.query(internal.agentApi.videosGet, {
+      agentConnectionId: other.agent.connectionId,
+      videoId,
+    }),
+  ).toMatchObject({ role: "viewer" });
+});

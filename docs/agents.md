@@ -29,6 +29,12 @@ A connection belongs to a person, not a team, and lasts 90 days. The person choo
 
 **MCP.** OAuth 2.1 with dynamic client registration, the authorization code flow with S256 PKCE, one-hour access tokens and rotating refresh tokens. Reusing a spent refresh token retires the whole connection. Client names are unverified, so the approval page shows where the browser will be sent back to.
 
+**Disabling an account.** Connections do not follow account suspension or deletion in Clerk. A connection keeps working for as long as its person is still a member of a team. Removing them from the team cuts the agent off from that team at once. To cut off everything a person connected, run:
+
+```sh
+bunx convex run agentAuth:revokeUser '{"userId":"user_..."}'
+```
+
 ## Destructive commands
 
 `delete`, `rmdir`, `delete-comment` and `unshare` are permanent. They need `confirm: true` (`--yes` in the CLI), checked on the server. Tool annotations alone are advisory. The skill and the MCP instructions tell agents to get an explicit yes from the person first.

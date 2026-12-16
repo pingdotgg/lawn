@@ -421,6 +421,9 @@ async function insertVersionRecord(
     title: latest.title,
     description: latest.description,
     visibility: latest.visibility,
+    // Like visibility, this is a property of the whole stack. Without it a new
+    // version would fall back to the default and expose older cuts again.
+    allowPublicVersionBrowsing: latest.allowPublicVersionBrowsing,
     publicId: args.publicId,
     fileSize: args.fileSize,
     contentType: args.contentType,

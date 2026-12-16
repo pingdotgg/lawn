@@ -206,6 +206,34 @@ async function requirePendingUpload(
   return details;
 }
 
+// What the CLI needs to send the bytes, and nothing else: storage keys and
+// multipart upload ids stay on the server.
+function uploadPlan(
+  upload:
+    | { strategy: "single"; url: string }
+    | {
+        strategy: "multipart";
+        partSizeBytes: number;
+        partCount: number;
+        uploadedParts: { partNumber: number; etag: string }[];
+      }
+    | { strategy: "already_uploaded" },
+) {
+  switch (upload.strategy) {
+    case "single":
+      return { strategy: upload.strategy, url: upload.url };
+    case "multipart":
+      return {
+        strategy: upload.strategy,
+        partSizeBytes: upload.partSizeBytes,
+        partCount: upload.partCount,
+        uploadedParts: upload.uploadedParts,
+      };
+    default:
+      return { strategy: upload.strategy };
+  }
+}
+
 // --- Commands ---------------------------------------------------------------
 
 type CommandInfo = {
@@ -786,7 +814,19 @@ export const commands: Record<string, AgentCommand> = {
 
       // Resuming restarts the upload on that record, so it has to be one that
       // never finished. A finished video gets a new version instead.
-      if (resume) await requirePendingUpload(ctx, agent, resume, ["uploading", "failed"]);
+      if (resume) {
+        const pending = await requirePendingUpload(ctx, agent, resume, ["uploading", "failed"]);
+        // A failed record can still hold a complete file (processing failed,
+        // not the upload). Restarting would drop that file and its encode, so
+        // it gets a processing retry or a new version instead.
+        const hasStoredFile = Boolean(pending.s3Key) && !pending.s3MultipartUploadId;
+        if (pending.status === "failed" && (hasStoredFile || pending.muxAssetId)) {
+          throw fail(
+            409,
+            "This upload's file is already stored. Use retry to process it again, or version to upload a different file.",
+          );
+        }
+      }
 
       const video =
         resume ??
@@ -817,7 +857,7 @@ export const commands: Record<string, AgentCommand> = {
           fileSize,
           contentType,
         });
-        return { video, upload };
+        return { video, upload: uploadPlan(upload) };
       } catch (error) {
         // Do not leave a record waiting for a file that will never arrive.
         if (!resume) {

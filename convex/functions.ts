@@ -110,7 +110,8 @@ const agentArgs = { agentConnectionId: v.id("agentConnections") };
 const REVOKED_MESSAGE = "This agent connection was revoked or expired.";
 const READ_ONLY_MESSAGE =
   "This agent connection is read-only. Reconnect with full access to make changes.";
-const AUDIT_ARGS_MAX_LENGTH = 2000;
+// Enough for the largest bulk command (100 ids), so no target is ever cut off.
+const AUDIT_ARGS_MAX_LENGTH = 8000;
 const AUDIT_REDACTED_KEYS = new Set(["password"]);
 
 function liveConnection(connection: Doc<"agentConnections"> | null) {
