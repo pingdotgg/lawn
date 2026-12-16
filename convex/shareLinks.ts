@@ -2,9 +2,9 @@ import { MINUTE, RateLimiter } from "@convex-dev/rate-limiter";
 import { v } from "convex/values";
 import { components } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
-import { query, MutationCtx } from "./_generated/server";
-import { mutation } from "./functions";
-import { identityName, requireVideoAccess } from "./auth";
+import { MutationCtx } from "./_generated/server";
+import { mutation, query } from "./functions";
+import { requireVideoAccess } from "./auth";
 import { generateUniqueToken, hashPassword, verifyPassword } from "./security";
 import { findShareLinkByToken, issueShareAccessGrant } from "./shareAccess";
 
@@ -85,7 +85,7 @@ export const create = mutation({
     password: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { user } = await requireVideoAccess(ctx, args.videoId, "member");
+    const { actor } = await requireVideoAccess(ctx, ctx.actor, args.videoId, "member");
 
     const token = await generateShareToken(ctx);
     const expiresAt = args.expiresInDays
@@ -97,8 +97,8 @@ export const create = mutation({
     await ctx.db.insert("shareLinks", {
       videoId: args.videoId,
       token,
-      createdByClerkId: user.subject,
-      createdByName: identityName(user),
+      createdByClerkId: actor.userId,
+      createdByName: actor.name,
       expiresAt,
       allowDownload: args.allowDownload ?? false,
       password: undefined,
@@ -115,7 +115,7 @@ export const create = mutation({
 export const list = query({
   args: { videoId: v.id("videos") },
   handler: async (ctx, args) => {
-    await requireVideoAccess(ctx, args.videoId);
+    await requireVideoAccess(ctx, ctx.actor, args.videoId);
 
     const links = await ctx.db
       .query("shareLinks")
@@ -147,7 +147,7 @@ export const remove = mutation({
     const link = await ctx.db.get(args.linkId);
     if (!link) throw new Error("Share link not found");
 
-    await requireVideoAccess(ctx, link.videoId, "member");
+    await requireVideoAccess(ctx, ctx.actor, link.videoId, "member");
 
     await deleteShareAccessGrantsForLink(ctx, args.linkId);
     await ctx.db.delete(args.linkId);
@@ -165,7 +165,7 @@ export const update = mutation({
     const link = await ctx.db.get(args.linkId);
     if (!link) throw new Error("Share link not found");
 
-    await requireVideoAccess(ctx, link.videoId, "member");
+    await requireVideoAccess(ctx, ctx.actor, link.videoId, "member");
 
     const updates: Partial<Doc<"shareLinks">> = {};
 

@@ -27,4 +27,6 @@ crons.interval(
   internal.shareAccess.sweepExpiredShareAccessGrants,
 );
 
+crons.interval("expire agent grants and connections", { hours: 1 }, internal.agentAuth.expire, {});
+
 export default crons;

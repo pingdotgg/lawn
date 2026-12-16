@@ -2,5 +2,13 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "buildCommand": "bun run build:vercel",
   "outputDirectory": "dist/client",
-  "routes": [{ "handle": "filesystem" }, { "src": "/(.*)", "dest": "/_shell.html" }]
+  "routes": [
+    {
+      "src": "/(mcp|oauth/.*|\\.well-known/oauth-.*|api/agents/.*)",
+      "has": [{ "type": "host", "value": "lawn.video" }],
+      "dest": "https://efficient-vulture-610.convex.site/$1"
+    },
+    { "handle": "filesystem" },
+    { "src": "/(.*)", "dest": "/_shell.html" }
+  ]
 }

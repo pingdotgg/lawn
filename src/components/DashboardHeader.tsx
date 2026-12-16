@@ -1,6 +1,6 @@
 import { Link, useParams } from "@tanstack/react-router";
 import { UserButton } from "@clerk/tanstack-react-start";
-import { Moon, Search, Sun } from "lucide-react";
+import { Bot, Moon, Search, Sun } from "lucide-react";
 import { useTheme } from "@/components/theme/ThemeToggle";
 import React from "react";
 import { useConvex } from "convex/react";
@@ -208,7 +208,15 @@ export function DashboardHeader({
               userButtonPopoverFooter: "hidden",
             },
           }}
-        />
+        >
+          <UserButton.MenuItems>
+            <UserButton.Link
+              label="Agents"
+              labelIcon={<Bot className="size-4" />}
+              href="/account"
+            />
+          </UserButton.MenuItems>
+        </UserButton>
       </div>
 
       {/* Children — own row below lg so the breadcrumb keeps its width, middle column on desktop */}

@@ -2,9 +2,8 @@ import { StripeSubscriptions } from "@convex-dev/stripe";
 import { v } from "convex/values";
 import Stripe from "stripe";
 import { api, components, internal } from "./_generated/api";
-import { action, query } from "./_generated/server";
-import { internalMutation } from "./functions";
-import { getIdentity, requireTeamAccess } from "./auth";
+import { action, internalMutation, query } from "./functions";
+import { requireActor, requireTeamAccess } from "./auth";
 import {
   DELETE_WITH_SUBSCRIPTION_MESSAGE,
   getStripePriceIdForPlan,
@@ -126,7 +125,7 @@ export const createSubscriptionCheckout = action({
     url: v.union(v.string(), v.null()),
   }),
   handler: async (ctx, args): Promise<{ sessionId: string; url: string | null }> => {
-    const identity = await getIdentity(ctx);
+    const actor = requireActor(ctx.actor);
     const team = await ctx.runQuery(api.teams.get, { teamId: args.teamId });
 
     if (!team) {
@@ -149,16 +148,13 @@ export const createSubscriptionCheckout = action({
       team.stripeCustomerId ?? existingSubscription?.stripeCustomerId;
 
     if (!stripeCustomerId) {
-      const userEmail =
-        typeof identity.email === "string" && identity.email.length > 0
-          ? identity.email
-          : undefined;
+      const userEmail = actor.email.length > 0 ? actor.email : undefined;
       const customer = await stripeClient.createCustomer(ctx, {
         email: userEmail,
         name: team.name,
         metadata: {
           orgId: team._id,
-          userId: identity.subject,
+          userId: actor.userId,
           teamSlug: team.slug,
         },
         idempotencyKey: team._id,
@@ -194,7 +190,7 @@ export const createSubscriptionCheckout = action({
       subscription_data: {
         metadata: {
           orgId: team._id,
-          userId: identity.subject,
+          userId: actor.userId,
           plan: args.plan,
           teamSlug: team.slug,
         },
@@ -464,7 +460,7 @@ export const getTeamBilling = query({
     canManageBilling: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    const { membership } = await requireTeamAccess(ctx, args.teamId);
+    const { membership } = await requireTeamAccess(ctx, ctx.actor, args.teamId);
     const subscriptionState = await getTeamSubscriptionState(ctx, args.teamId);
     const storageUsedBytes = await getTeamStorageUsedBytes(ctx, args.teamId);
     const subscription = subscriptionState.subscription;

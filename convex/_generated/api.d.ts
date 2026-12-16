@@ -8,11 +8,19 @@
  * @module
  */
 
+import type * as agentActions from "../agentActions.js";
+import type * as agentApi from "../agentApi.js";
+import type * as agentAuth from "../agentAuth.js";
+import type * as agentAuthTables from "../agentAuthTables.js";
+import type * as agentCommands from "../agentCommands.js";
+import type * as agentHttp from "../agentHttp.js";
 import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
 import type * as billingHelpers from "../billingHelpers.js";
 import type * as comments from "../comments.js";
 import type * as crons from "../crons.js";
+import type * as deployment from "../deployment.js";
+import type * as deploymentStamp from "../deploymentStamp.js";
 import type * as functions from "../functions.js";
 import type * as http from "../http.js";
 import type * as migrations from "../migrations.js";
@@ -41,11 +49,19 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  agentActions: typeof agentActions;
+  agentApi: typeof agentApi;
+  agentAuth: typeof agentAuth;
+  agentAuthTables: typeof agentAuthTables;
+  agentCommands: typeof agentCommands;
+  agentHttp: typeof agentHttp;
   auth: typeof auth;
   billing: typeof billing;
   billingHelpers: typeof billingHelpers;
   comments: typeof comments;
   crons: typeof crons;
+  deployment: typeof deployment;
+  deploymentStamp: typeof deploymentStamp;
   functions: typeof functions;
   http: typeof http;
   migrations: typeof migrations;

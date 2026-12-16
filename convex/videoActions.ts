@@ -8,7 +8,8 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { ConvexError, v } from "convex/values";
-import { action, ActionCtx, internalAction } from "./_generated/server";
+import { ActionCtx, internalAction } from "./_generated/server";
+import { action, type ActorActionCtx } from "./functions";
 import { api, internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
 import {
@@ -260,13 +261,36 @@ function shouldDeleteUploadedObjectOnFailure(error: unknown): boolean {
   );
 }
 
+// Actions authorize through queries. A browser session's identity follows the
+// nested call on its own. An agent's does not, so the verified connection id is
+// passed explicitly and the agent twin re-resolves the actor from it.
+async function getVideoAsActor(ctx: ActorActionCtx, videoId: Id<"videos">) {
+  const agent = ctx.actor?.agent;
+  const video = agent
+    ? await ctx.runQuery(internal.agentApi.videosGet, {
+        agentConnectionId: agent.connectionId,
+        videoId,
+      })
+    : await ctx.runQuery(api.videos.get, { videoId });
+  return video as (Doc<"videos"> & { role?: string }) | null;
+}
+
+async function getPlayableVideoAsActor(ctx: ActorActionCtx, videoId: Id<"videos">) {
+  const agent = ctx.actor?.agent;
+  const video = agent
+    ? await ctx.runQuery(internal.agentApi.videosGetVideoForPlayback, {
+        agentConnectionId: agent.connectionId,
+        videoId,
+      })
+    : await ctx.runQuery(api.videos.getVideoForPlayback, { videoId });
+  return video as Doc<"videos"> | null;
+}
+
 async function requireVideoMemberAccess(
-  ctx: ActionCtx,
+  ctx: ActorActionCtx,
   videoId: Id<"videos">,
 ): Promise<Doc<"videos">> {
-  const video = (await ctx.runQuery(api.videos.get, { videoId })) as
-    | (Doc<"videos"> & { role?: string })
-    | null;
+  const video = await getVideoAsActor(ctx, videoId);
   if (!video || video.role === "viewer") {
     throw new Error("Requires member role or higher");
   }
@@ -1158,9 +1182,7 @@ export const getDownloadUrl = action({
     filename: v.string(),
   }),
   handler: async (ctx, args): Promise<{ url: string; filename: string }> => {
-    const video = await ctx.runQuery(api.videos.getVideoForPlayback, {
-      videoId: args.videoId,
-    });
+    const video = await getPlayableVideoAsActor(ctx, args.videoId);
 
     if (!video) {
       throw new Error("Video not found");

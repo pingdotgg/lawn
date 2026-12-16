@@ -1,7 +1,7 @@
 import { v } from "convex/values";
-import { query, MutationCtx, QueryCtx } from "./_generated/server";
-import { mutation } from "./functions";
-import { identityAvatarUrl, identityName, requireVideoAccess, requireUser } from "./auth";
+import { MutationCtx, QueryCtx } from "./_generated/server";
+import { mutation, query } from "./functions";
+import { requireActor, requireVideoAccess } from "./auth";
 import { resolveActiveShareGrant } from "./shareAccess";
 import { resolvePublicVideo } from "./videos";
 
@@ -67,7 +67,7 @@ async function getPublicVideoByPublicId(ctx: QueryCtx | MutationCtx, publicId: s
 export const list = query({
   args: { videoId: v.id("videos") },
   handler: async (ctx, args) => {
-    await requireVideoAccess(ctx, args.videoId);
+    await requireVideoAccess(ctx, ctx.actor, args.videoId);
 
     const comments = await ctx.db
       .query("comments")
@@ -86,7 +86,7 @@ export const create = mutation({
     parentId: v.optional(v.id("comments")),
   },
   handler: async (ctx, args) => {
-    const { user } = await requireVideoAccess(ctx, args.videoId, "viewer");
+    const { actor } = await requireVideoAccess(ctx, ctx.actor, args.videoId, "viewer");
 
     if (args.parentId) {
       const parent = await ctx.db.get(args.parentId);
@@ -97,9 +97,9 @@ export const create = mutation({
 
     return await ctx.db.insert("comments", {
       videoId: args.videoId,
-      userClerkId: user.subject,
-      userName: identityName(user),
-      userAvatarUrl: identityAvatarUrl(user),
+      userClerkId: actor.userId,
+      userName: actor.name,
+      userAvatarUrl: actor.avatarUrl,
       text: args.text,
       timestampSeconds: args.timestampSeconds,
       parentId: args.parentId,
@@ -116,7 +116,7 @@ export const createForPublic = mutation({
     parentId: v.optional(v.id("comments")),
   },
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const actor = requireActor(ctx.actor);
     const video = await getPublicVideoByPublicId(ctx, args.publicId);
 
     if (!video) {
@@ -132,9 +132,9 @@ export const createForPublic = mutation({
 
     return await ctx.db.insert("comments", {
       videoId: video._id,
-      userClerkId: user.subject,
-      userName: identityName(user),
-      userAvatarUrl: identityAvatarUrl(user),
+      userClerkId: actor.userId,
+      userName: actor.name,
+      userAvatarUrl: actor.avatarUrl,
       text: args.text,
       timestampSeconds: args.timestampSeconds,
       parentId: args.parentId,
@@ -151,7 +151,7 @@ export const createForShareGrant = mutation({
     parentId: v.optional(v.id("comments")),
   },
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const actor = requireActor(ctx.actor);
     const resolved = await resolveActiveShareGrant(ctx, args.grantToken);
 
     if (!resolved) {
@@ -172,9 +172,9 @@ export const createForShareGrant = mutation({
 
     return await ctx.db.insert("comments", {
       videoId: video._id,
-      userClerkId: user.subject,
-      userName: identityName(user),
-      userAvatarUrl: identityAvatarUrl(user),
+      userClerkId: actor.userId,
+      userName: actor.name,
+      userAvatarUrl: actor.avatarUrl,
       text: args.text,
       timestampSeconds: args.timestampSeconds,
       parentId: args.parentId,
@@ -189,12 +189,12 @@ export const update = mutation({
     text: v.string(),
   },
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const actor = requireActor(ctx.actor);
 
     const comment = await ctx.db.get(args.commentId);
     if (!comment) throw new Error("Comment not found");
 
-    if (comment.userClerkId !== user.subject) {
+    if (comment.userClerkId !== actor.userId) {
       throw new Error("You can only edit your own comments");
     }
 
@@ -205,13 +205,13 @@ export const update = mutation({
 export const remove = mutation({
   args: { commentId: v.id("comments") },
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const actor = requireActor(ctx.actor);
 
     const comment = await ctx.db.get(args.commentId);
     if (!comment) throw new Error("Comment not found");
 
-    if (comment.userClerkId !== user.subject) {
-      await requireVideoAccess(ctx, comment.videoId, "admin");
+    if (comment.userClerkId !== actor.userId) {
+      await requireVideoAccess(ctx, ctx.actor, comment.videoId, "admin");
     }
 
     const replies = await ctx.db
@@ -233,16 +233,29 @@ export const toggleResolved = mutation({
     const comment = await ctx.db.get(args.commentId);
     if (!comment) throw new Error("Comment not found");
 
-    await requireVideoAccess(ctx, comment.videoId, "member");
+    await requireVideoAccess(ctx, ctx.actor, comment.videoId, "member");
 
     await ctx.db.patch(args.commentId, { resolved: !comment.resolved });
+  },
+});
+
+/** Sets the resolved state outright, for callers that cannot see the current one. */
+export const setResolved = mutation({
+  args: { commentId: v.id("comments"), resolved: v.boolean() },
+  handler: async (ctx, args) => {
+    const comment = await ctx.db.get(args.commentId);
+    if (!comment) throw new Error("Comment not found");
+
+    await requireVideoAccess(ctx, ctx.actor, comment.videoId, "member");
+
+    await ctx.db.patch(args.commentId, { resolved: args.resolved });
   },
 });
 
 export const getThreaded = query({
   args: { videoId: v.id("videos") },
   handler: async (ctx, args) => {
-    await requireVideoAccess(ctx, args.videoId);
+    await requireVideoAccess(ctx, ctx.actor, args.videoId);
 
     const comments = await ctx.db
       .query("comments")

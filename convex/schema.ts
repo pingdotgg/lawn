@@ -1,5 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { agentAuthTables } from "./agentAuthTables";
 
 const searchEntryFields = {
   teamId: v.id("teams"),
@@ -194,4 +195,7 @@ export default defineSchema({
       searchField: "searchText",
       filterFields: ["teamId"],
     }),
+
+  // CLI logins and hosted MCP connections. See docs/agents.md.
+  ...agentAuthTables,
 });

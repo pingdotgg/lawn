@@ -56,6 +56,20 @@ They are read at runtime, so the function push still succeeds without them.
 External webhooks (Stripe, Chunkify, Clerk) can't reach a `127.0.0.1` backend
 without a tunnel, so use `dev:cloud` (or a tunnel) when testing webhook flows.
 
+## Agents (CLI and MCP)
+
+lawn can be driven headlessly by the `lawn` CLI and a hosted MCP server. Both act as the
+person who approved them. `docs/agents.md` explains how it fits together.
+
+- Build public functions with the `query`, `mutation` and `action` builders from
+  `convex/functions.ts`. They authenticate once and hand the result to the handler as
+  `ctx.actor`.
+- Access checks in `convex/auth.ts` take that actor explicitly. Pass `ctx.actor`; never
+  read `ctx.auth` inside a handler.
+- An agent can only call what is listed in `convex/agentApi.ts` and
+  `convex/agentActions.ts`. To expose something new, add a twin there and a command in
+  `convex/agentCommands.ts`. Mark anything permanent as `destructive`.
+
 <!-- convex-ai-start -->
 
 This project uses [Convex](https://convex.dev) as its backend.

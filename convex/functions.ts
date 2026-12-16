@@ -1,12 +1,33 @@
 /* eslint-disable no-restricted-imports */
 import {
+  action as rawAction,
+  internalAction as rawInternalAction,
   internalMutation as rawInternalMutation,
+  internalQuery as rawInternalQuery,
   mutation as rawMutation,
+  query as rawQuery,
+  type ActionCtx,
+  type MutationCtx,
+  type QueryCtx,
 } from "./_generated/server";
 /* eslint-enable no-restricted-imports */
-import type { DataModel } from "./_generated/dataModel";
+import type {
+  DefaultFunctionArgs,
+  RegisteredAction,
+  RegisteredMutation,
+  RegisteredQuery,
+} from "convex/server";
+import { ConvexError, v } from "convex/values";
+import { internal } from "./_generated/api";
+import type { DataModel, Doc } from "./_generated/dataModel";
 import { Triggers } from "convex-helpers/server/triggers";
-import { customCtx, customMutation } from "convex-helpers/server/customFunctions";
+import {
+  customAction,
+  customCtx,
+  customMutation,
+  customQuery,
+} from "convex-helpers/server/customFunctions";
+import { agentActor, sessionActor, type Actor } from "./auth";
 import { syncFolderEntry, syncVideoEntry } from "./searchEntries";
 
 // Every mutation must be built from the wrappers below (enforced by ESLint) so
@@ -31,5 +52,198 @@ triggers.register("videos", async (ctx, change) => {
   await syncVideoEntry(ctx, change.id, change.newDoc);
 });
 
-export const mutation = customMutation(rawMutation, customCtx(triggers.wrapDB));
+// --- Public builders --------------------------------------------------------
+//
+// Authentication happens here, once, at the entry point. Handlers receive the
+// result as `ctx.actor` (null when signed out) and pass it explicitly to the
+// access checks in convex/auth.ts. Nothing downstream reads `ctx.auth`.
+
+const sessionQuery = customQuery(
+  rawQuery,
+  customCtx(async (ctx) => ({ actor: await sessionActor(ctx) })),
+);
+const sessionMutation = customMutation(
+  rawMutation,
+  customCtx(async (ctx) => ({ ...triggers.wrapDB(ctx), actor: await sessionActor(ctx) })),
+);
+const sessionAction = customAction(
+  rawAction,
+  customCtx(async (ctx) => ({ actor: await sessionActor(ctx) })),
+);
+
+// Remembers each public function's definition so the `agentTwin*` helpers at
+// the bottom can register an internal twin that runs the exact same validators
+// and handler. The builders keep their types, so nothing changes for callers.
+const definitions = new WeakMap<object, unknown>();
+
+function remember<Registered extends object>(registered: Registered, definition: unknown) {
+  definitions.set(registered, definition);
+  return registered;
+}
+
+export const query: typeof sessionQuery = (definition) =>
+  remember(sessionQuery(definition), definition);
+export const mutation: typeof sessionMutation = (definition) =>
+  remember(sessionMutation(definition), definition);
+export const action: typeof sessionAction = (definition) =>
+  remember(sessionAction(definition), definition);
 export const internalMutation = customMutation(rawInternalMutation, customCtx(triggers.wrapDB));
+
+/** The `ctx` of a handler built with `query` above. */
+export type ActorQueryCtx = QueryCtx & { actor: Actor | null };
+/** The `ctx` of a handler built with `mutation` above. */
+export type ActorMutationCtx = MutationCtx & { actor: Actor | null };
+/** The `ctx` of a handler built with `action` above. */
+export type ActorActionCtx = ActionCtx & { actor: Actor | null };
+
+// --- Agent builders ---------------------------------------------------------
+//
+// A CLI login or MCP connection acts as the person who approved it. These
+// builders register INTERNAL functions. Callers pass only the connection id;
+// the builder re-reads the stored connection, so the actor always comes from
+// the database and a revoked or expired connection stops working at once.
+// Handlers then run with that actor and perform the same checks as a browser
+// session would.
+
+const agentArgs = { agentConnectionId: v.id("agentConnections") };
+
+const REVOKED_MESSAGE = "This agent connection was revoked or expired.";
+const READ_ONLY_MESSAGE =
+  "This agent connection is read-only. Reconnect with full access to make changes.";
+const AUDIT_ARGS_MAX_LENGTH = 2000;
+const AUDIT_REDACTED_KEYS = new Set(["password"]);
+
+function liveConnection(connection: Doc<"agentConnections"> | null) {
+  if (!connection || connection.expiresAt <= Date.now()) {
+    throw new ConvexError(REVOKED_MESSAGE);
+  }
+  return connection;
+}
+
+function auditArgs(args: Record<string, unknown>) {
+  const json = JSON.stringify(args, (key, value: unknown) =>
+    AUDIT_REDACTED_KEYS.has(key) ? "[redacted]" : value,
+  );
+  return json.length > AUDIT_ARGS_MAX_LENGTH ? `${json.slice(0, AUDIT_ARGS_MAX_LENGTH)}…` : json;
+}
+
+const agentQuery = customQuery(rawInternalQuery, {
+  args: agentArgs,
+  input: async (ctx, { agentConnectionId }) => {
+    const connection = liveConnection(await ctx.db.get(agentConnectionId));
+    return { ctx: { actor: agentActor(connection) }, args: {} };
+  },
+});
+
+const agentMutation = customMutation(rawInternalMutation, {
+  args: agentArgs,
+  input: async (ctx, { agentConnectionId }, extra: { audit: string }) => {
+    const connection = liveConnection(await ctx.db.get(agentConnectionId));
+    // Second line of defence behind the command layer: no write of any kind
+    // from a read-only connection.
+    if (connection.access !== "full") throw new ConvexError(READ_ONLY_MESSAGE);
+
+    return {
+      // Same trigger wrapper as browser mutations, so search indexing runs.
+      ctx: { ...triggers.wrapDB(ctx), actor: agentActor(connection) },
+      args: {},
+      // Runs in the mutation's transaction: a change and its audit row commit
+      // together or not at all.
+      onSuccess: async ({ args }) => {
+        await ctx.db.insert("agentAuditLog", {
+          connectionId: connection._id,
+          connectionName: connection.name,
+          userId: connection.userId,
+          action: extra.audit,
+          args: auditArgs(args),
+        });
+      },
+    };
+  },
+});
+
+const agentAction = customAction(rawInternalAction, {
+  args: agentArgs,
+  // Annotated because `internal` includes this module, which would otherwise
+  // make the builder's type depend on itself.
+  input: async (
+    ctx,
+    { agentConnectionId },
+    extra: { audit?: string },
+  ): Promise<{
+    ctx: { actor: Actor };
+    args: Record<string, never>;
+    onSuccess?: (result: { args: Record<string, unknown> }) => Promise<void>;
+  }> => {
+    const actor: Actor | null = await ctx.runQuery(internal.agentAuth.connectionActor, {
+      connectionId: agentConnectionId,
+    });
+    if (!actor) throw new ConvexError(REVOKED_MESSAGE);
+
+    // An action with an audit name changes something. Its writes go through
+    // internal mutations, so the read-only check and the audit row live here.
+    const { audit } = extra;
+    if (!audit) return { ctx: { actor }, args: {} };
+    if (actor.agent?.access !== "full") throw new ConvexError(READ_ONLY_MESSAGE);
+
+    return {
+      ctx: { actor },
+      args: {},
+      onSuccess: async ({ args }) => {
+        await ctx.runMutation(internal.agentAuth.recordAudit, {
+          connectionId: agentConnectionId,
+          action: audit,
+          args: auditArgs(args),
+        });
+      },
+    };
+  },
+});
+
+// --- Agent twins ------------------------------------------------------------
+//
+// `agentTwinQuery(videos.get)` registers an internal function with the same
+// validators and handler as `videos.get`, plus the `agentConnectionId` arg.
+// convex/agentApi.ts is the only place these are used: it is the allowlist of
+// what an agent can reach.
+
+function definitionOf(registered: object) {
+  const definition = definitions.get(registered);
+  if (!definition) {
+    throw new Error("Agent twins need a function built with the convex/functions.ts builders.");
+  }
+  return definition;
+}
+
+export function agentTwinQuery<Args extends DefaultFunctionArgs, Returns>(
+  registered: RegisteredQuery<"public", Args, Returns>,
+) {
+  // The stored definition is the one `registered` was built from, so its
+  // handler has exactly these argument and return types.
+  const definition = definitionOf(registered) as {
+    handler: (ctx: ActorQueryCtx, args: Args) => Returns;
+  };
+  return agentQuery(definition);
+}
+
+/** `audit` names the change in the audit log, e.g. "videos.update". */
+export function agentTwinMutation<Args extends DefaultFunctionArgs, Returns>(
+  registered: RegisteredMutation<"public", Args, Returns>,
+  audit: string,
+) {
+  const definition = definitionOf(registered) as {
+    handler: (ctx: ActorMutationCtx, args: Args) => Returns;
+  };
+  return agentMutation({ ...definition, audit });
+}
+
+/** Pass `audit` for an action that changes something; omit it for reads. */
+export function agentTwinAction<Args extends DefaultFunctionArgs, Returns>(
+  registered: RegisteredAction<"public", Args, Returns>,
+  audit?: string,
+) {
+  const definition = definitionOf(registered) as {
+    handler: (ctx: ActorActionCtx, args: Args) => Returns;
+  };
+  return agentAction({ ...definition, audit });
+}

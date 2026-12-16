@@ -130,3 +130,22 @@ export async function verifyPassword(password: string, encodedHash: string): Pro
     return false;
   }
 }
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** A 256-bit random secret, 43 URL-safe characters. Used for agent credentials. */
+export function generateSecret(): string {
+  return bytesToBase64Url(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+export const SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+
+/** SHA-256 as base64url. Agent credentials are only ever stored in this form. */
+export async function hashSecret(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(value));
+  return bytesToBase64Url(new Uint8Array(digest));
+}

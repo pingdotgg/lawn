@@ -1,9 +1,9 @@
 import { v } from "convex/values";
-import { query, MutationCtx, QueryCtx } from "./_generated/server";
-import { internalMutation, mutation } from "./functions";
+import { MutationCtx, QueryCtx } from "./_generated/server";
+import { internalMutation, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
-import { getUser, requireTeamAccess, requireProjectAccess } from "./auth";
+import { requireTeamAccess, requireProjectAccess } from "./auth";
 import { assertTeamHasActiveSubscription } from "./billingHelpers";
 import { deleteVideoAndDependentsBatch } from "./videos";
 
@@ -160,7 +160,7 @@ export const create = mutation({
     parentId: v.optional(v.id("projects")),
   },
   handler: async (ctx, args) => {
-    await requireTeamAccess(ctx, args.teamId, "member");
+    await requireTeamAccess(ctx, ctx.actor, args.teamId, "member");
     await assertTeamHasActiveSubscription(ctx, args.teamId);
 
     if (args.parentId) {
@@ -194,7 +194,7 @@ export const list = query({
     parentId: v.optional(v.id("projects")),
   },
   handler: async (ctx, args) => {
-    await requireTeamAccess(ctx, args.teamId);
+    await requireTeamAccess(ctx, ctx.actor, args.teamId);
 
     const projects = await ctx.db
       .query("projects")
@@ -220,7 +220,7 @@ export const list = query({
 export const listChildren = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
-    const { project } = await requireProjectAccess(ctx, args.projectId);
+    const { project } = await requireProjectAccess(ctx, ctx.actor, args.projectId);
 
     const children = await ctx.db
       .query("projects")
@@ -246,7 +246,7 @@ export const listChildren = query({
 export const listForMove = query({
   args: { teamId: v.id("teams") },
   handler: async (ctx, args) => {
-    await requireTeamAccess(ctx, args.teamId);
+    await requireTeamAccess(ctx, ctx.actor, args.teamId);
 
     const projects = await ctx.db
       .query("projects")
@@ -274,7 +274,7 @@ export const listForMove = query({
 export const breadcrumb = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
-    const { project } = await requireProjectAccess(ctx, args.projectId);
+    const { project } = await requireProjectAccess(ctx, ctx.actor, args.projectId);
     const ancestors = await collectAncestors(ctx, project);
     return [project, ...ancestors]
       .reverse()
@@ -287,12 +287,12 @@ export const listUploadTargets = query({
     teamSlug: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const user = await getUser(ctx);
-    if (!user) return [];
+    const actor = ctx.actor;
+    if (!actor) return [];
 
     const memberships = await ctx.db
       .query("teamMembers")
-      .withIndex("by_user", (q) => q.eq("userClerkId", user.subject))
+      .withIndex("by_user", (q) => q.eq("userClerkId", actor.userId))
       .collect();
 
     const uploadableMemberships = memberships.filter((membership) => membership.role !== "viewer");
@@ -336,7 +336,7 @@ export const listUploadTargets = query({
 export const get = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
-    const { project, membership } = await requireProjectAccess(ctx, args.projectId);
+    const { project, membership } = await requireProjectAccess(ctx, ctx.actor, args.projectId);
     return { ...project, role: membership.role };
   },
 });
@@ -348,7 +348,7 @@ export const update = mutation({
     description: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireProjectAccess(ctx, args.projectId, "member");
+    await requireProjectAccess(ctx, ctx.actor, args.projectId, "member");
 
     const updates: Partial<{ name: string; description: string }> = {};
     if (args.name !== undefined) updates.name = args.name;
@@ -374,13 +374,18 @@ export const move = mutation({
     newParentId: v.optional(v.id("projects")),
   },
   handler: async (ctx, args) => {
-    const { project } = await requireProjectAccess(ctx, args.projectId, "member");
+    const { project } = await requireProjectAccess(ctx, ctx.actor, args.projectId, "member");
 
     if (args.newParentId) {
       if (args.newParentId === args.projectId) {
         throw new Error("A folder can't be moved into itself");
       }
-      const { project: newParent } = await requireProjectAccess(ctx, args.newParentId, "member");
+      const { project: newParent } = await requireProjectAccess(
+        ctx,
+        ctx.actor,
+        args.newParentId,
+        "member",
+      );
       if (newParent.teamId !== project.teamId) {
         throw new Error("Can't move a folder to a different team");
       }
@@ -484,7 +489,7 @@ async function runSubtreeDeleteBatch(
 export const remove = mutation({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
-    const { project } = await requireProjectAccess(ctx, args.projectId, "admin");
+    const { project } = await requireProjectAccess(ctx, ctx.actor, args.projectId, "admin");
 
     const result = await runSubtreeDeleteBatch(ctx, project.teamId, args.projectId);
     if (!result.done) {

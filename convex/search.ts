@@ -1,7 +1,8 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { query, type QueryCtx } from "./_generated/server";
-import { getUser } from "./auth";
+import type { QueryCtx } from "./_generated/server";
+import type { Actor } from "./auth";
+import { query } from "./functions";
 import { MAX_FOLDER_DEPTH } from "./projects";
 import { matchRank, queryWords } from "./searchText";
 
@@ -10,9 +11,8 @@ const RESULT_LIMIT = 20;
 const RECENT_LIMIT = 5;
 
 // Soft membership check: the palette gets an empty list instead of an error.
-async function teamForMember(ctx: QueryCtx, teamSlug: string) {
-  const user = await getUser(ctx);
-  if (!user) return null;
+async function teamForMember(ctx: QueryCtx, actor: Actor | null, teamSlug: string) {
+  if (!actor) return null;
   const team = await ctx.db
     .query("teams")
     .withIndex("by_slug", (q) => q.eq("slug", teamSlug))
@@ -20,7 +20,7 @@ async function teamForMember(ctx: QueryCtx, teamSlug: string) {
   if (!team) return null;
   const membership = await ctx.db
     .query("teamMembers")
-    .withIndex("by_team_and_user", (q) => q.eq("teamId", team._id).eq("userClerkId", user.subject))
+    .withIndex("by_team_and_user", (q) => q.eq("teamId", team._id).eq("userClerkId", actor.userId))
     .unique();
   return membership ? team : null;
 }
@@ -80,7 +80,7 @@ export const search = query({
   handler: async (ctx, args) => {
     const words = queryWords(args.query);
     if (words.length === 0) return [];
-    const team = await teamForMember(ctx, args.teamSlug);
+    const team = await teamForMember(ctx, ctx.actor, args.teamSlug);
     if (!team) return [];
 
     const candidates = await ctx.db
@@ -109,7 +109,7 @@ export const search = query({
 export const recent = query({
   args: { teamSlug: v.string() },
   handler: async (ctx, args) => {
-    const team = await teamForMember(ctx, args.teamSlug);
+    const team = await teamForMember(ctx, ctx.actor, args.teamSlug);
     if (!team) return [];
     const entries = await ctx.db
       .query("searchEntries")
