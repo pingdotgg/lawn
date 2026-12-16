@@ -35,9 +35,11 @@ A connection belongs to a person, not a team, and lasts 90 days. The person choo
 
 Preview deployments refuse destructive commands entirely.
 
+Upload commands only touch a video that is still waiting for its file. Restarting or aborting an upload on a finished video is refused, because the storage actions would reset or delete its file.
+
 ## Audit trail
 
-Every change an agent makes writes a row to `agentAuditLog` with the connection, the person, the function that ran and its arguments (secrets removed). Mutations write it in their own transaction, so a change and its audit row commit together. Rows outlive the connection and are not pruned.
+Every change an agent makes writes a row to `agentAuditLog` with the connection, the person, the function that ran and its arguments (secrets removed). Mutations write it in their own transaction, so a change and its audit row commit together. Storage actions are not one transaction, so theirs is written before the action runs and records that the agent started it. Rows outlive the connection and are not pruned.
 
 ## Deployments
 

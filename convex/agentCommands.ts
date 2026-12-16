@@ -4,7 +4,7 @@ import { internal } from "./_generated/api";
 import type { Id, TableNames } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import type { AgentAccess } from "./auth";
-import { destructiveAgentCommandsAllowed, siteOrigin } from "./deployment";
+import { configuredSiteOrigin, destructiveAgentCommandsAllowed, siteOrigin } from "./deployment";
 
 // The one command layer behind both front doors: the CLI API
 // (POST /api/agents/v1/<command>) and the hosted MCP server (/mcp).
@@ -102,11 +102,11 @@ function timecode(seconds: number) {
 /** Accepts seconds or a timecode like 1:23 or 1:02:03. */
 function parseTimestamp(value: number | string) {
   if (typeof value === "number") return value;
-  const parts = value.split(":").map(Number);
-  if (parts.length > 3 || parts.some((part) => !Number.isFinite(part) || part < 0)) {
+  // Digits only, so "1::30" and "1e308:0" are refused instead of guessed at.
+  if (!/^\d{1,6}(\.\d{1,3})?$|^\d{1,4}(:\d{1,2}){1,2}(\.\d{1,3})?$/.test(value)) {
     throw fail(400, "Use seconds or a timecode like 1:23 for the timestamp.");
   }
-  return parts.reduce((total, part) => total * 60 + part, 0);
+  return value.split(":").reduce((total, part) => total * 60 + Number(part), 0);
 }
 
 const urls = {
@@ -138,10 +138,11 @@ async function resolveTeam(ctx: ActionCtx, agent: Agent, selector: string | unde
     );
   }
 
+  // An exact id or slug always wins. Names are only a fallback, since two
+  // teams can share one and a name can equal another team's slug.
   const key = selector.trim().toLowerCase();
-  const matches = teams.filter(
-    (item) => item.id === selector || item.slug === key || item.name.toLowerCase() === key,
-  );
+  const exact = teams.filter((item) => item.id === selector || item.slug === key);
+  const matches = exact.length ? exact : teams.filter((item) => item.name.toLowerCase() === key);
   if (matches.length === 1) return matches[0];
   throw fail(
     matches.length ? 400 : 404,
@@ -165,6 +166,44 @@ async function resolveContext(
     throw fail(404, "videoId" in target ? "Video not found." : "Folder not found.");
   }
   return { team: context.team, project: context.project, video: context.video };
+}
+
+// Threads are one level deep: a reply to a reply would never be shown. So a
+// reply always attaches to the top-level comment of the thread it answers.
+async function threadRoot(
+  ctx: ActionCtx,
+  agent: Agent,
+  video: Id<"videos">,
+  comment: Id<"comments">,
+) {
+  const threads = await ctx.runQuery(internal.agentApi.commentsGetThreaded, {
+    ...as(agent),
+    videoId: video,
+  });
+  const root = threads.find(
+    (thread) => thread._id === comment || thread.replies.some((reply) => reply._id === comment),
+  );
+  if (!root) throw fail(404, "That comment is not on this video.");
+  return root;
+}
+
+const PENDING_UPLOAD_MESSAGE =
+  "This video is not waiting for an upload. Use version to upload a new cut of it.";
+
+// The storage actions reset or remove a video's file. That is right for an
+// upload in flight and never for a video that already finished, so every
+// upload command checks first.
+async function requirePendingUpload(
+  ctx: ActionCtx,
+  agent: Agent,
+  video: Id<"videos">,
+  allowed: readonly ("uploading" | "failed")[],
+) {
+  const details = await ctx.runQuery(internal.agentApi.videosGet, { ...as(agent), videoId: video });
+  if (!allowed.some((status) => status === details.status)) {
+    throw fail(409, PENDING_UPLOAD_MESSAGE);
+  }
+  return details;
 }
 
 // --- Commands ---------------------------------------------------------------
@@ -410,12 +449,16 @@ export const commands: Record<string, AgentCommand> = {
       replyTo: id("comments", "Comment id to reply to.").optional(),
     }),
     run: async (ctx, agent, input) => {
+      const thread = input.replyTo
+        ? await threadRoot(ctx, agent, input.video, input.replyTo)
+        : null;
       const commentId = await ctx.runMutation(internal.agentApi.commentsCreate, {
         ...as(agent),
         videoId: input.video,
         text: input.text,
-        timestampSeconds: parseTimestamp(input.at ?? 0),
-        parentId: input.replyTo,
+        // A reply sits at its thread's timestamp, whatever `at` says.
+        timestampSeconds: thread ? thread.timestampSeconds : parseTimestamp(input.at ?? 0),
+        parentId: thread?._id,
       });
       return { id: commentId, video: input.video };
     },
@@ -603,14 +646,26 @@ export const commands: Record<string, AgentCommand> = {
       parent: z
         .string()
         .min(1)
-        .max(64)
+        .max(500)
         .optional()
-        .describe('New parent folder id, or "root" for the top level.'),
+        .describe('New parent folder id or dashboard URL, or "root" for the top level.'),
     }),
     run: async (ctx, agent, input) => {
       const { folder, name, description, parent } = input;
       if ([name, description, parent].every((value) => value === undefined)) {
         throw fail(400, "Pass at least one of name, description or parent.");
+      }
+      // The move goes first: it is the step that can be refused (a cycle, another
+      // team, too deep), and then nothing has been renamed yet.
+      if (parent !== undefined) {
+        await ctx.runMutation(internal.agentApi.projectsMove, {
+          ...as(agent),
+          projectId: folder,
+          newParentId:
+            parent === "root"
+              ? undefined
+              : (idFromDashboardUrl(parent, "projects") as Id<"projects">),
+        });
       }
       if (name !== undefined || description !== undefined) {
         await ctx.runMutation(internal.agentApi.projectsUpdate, {
@@ -618,13 +673,6 @@ export const commands: Record<string, AgentCommand> = {
           projectId: folder,
           name,
           description,
-        });
-      }
-      if (parent !== undefined) {
-        await ctx.runMutation(internal.agentApi.projectsMove, {
-          ...as(agent),
-          projectId: folder,
-          newParentId: parent === "root" ? undefined : (parent as Id<"projects">),
         });
       }
       const context = await resolveContext(ctx, agent, { projectId: folder });
@@ -685,7 +733,8 @@ export const commands: Record<string, AgentCommand> = {
           ...as(agent),
           videoId: input.videos[0],
         });
-        return { deleted: input.videos, latestVersion: replacementVideoId };
+        // The neighbouring version that takes this one's place, if any is left.
+        return { deleted: input.videos, replacement: replacementVideoId };
       }
       await ctx.runMutation(internal.agentApi.videosRemoveStacks, {
         ...as(agent),
@@ -734,6 +783,10 @@ export const commands: Record<string, AgentCommand> = {
       if ([folder, newVersionOf, resume].filter(Boolean).length !== 1) {
         throw fail(400, "Pass exactly one of folder, newVersionOf or resume.");
       }
+
+      // Resuming restarts the upload on that record, so it has to be one that
+      // never finished. A finished video gets a new version instead.
+      if (resume) await requirePendingUpload(ctx, agent, resume, ["uploading", "failed"]);
 
       const video =
         resume ??
@@ -785,12 +838,14 @@ export const commands: Record<string, AgentCommand> = {
       video: videoId,
       partNumbers: z.array(z.int().min(1)).min(1).max(20),
     }),
-    run: async (ctx, agent, input) =>
-      await ctx.runAction(internal.agentActions.signUploadParts, {
+    run: async (ctx, agent, input) => {
+      await requirePendingUpload(ctx, agent, input.video, ["uploading"]);
+      return await ctx.runAction(internal.agentActions.signUploadParts, {
         ...as(agent),
         videoId: input.video,
         partNumbers: input.partNumbers,
-      }),
+      });
+    },
   }),
 
   "upload-complete": command({
@@ -805,7 +860,18 @@ export const commands: Record<string, AgentCommand> = {
         .optional(),
     }),
     run: async (ctx, agent, input) => {
-      if (input.parts) {
+      const pending = await requirePendingUpload(ctx, agent, input.video, ["uploading", "failed"]);
+
+      // Two steps, and either can be the one that failed last time. Assembly
+      // runs only while the multipart session is still open, so repeating this
+      // command after it succeeded goes straight to processing.
+      if (pending.s3MultipartUploadId) {
+        if (!input.parts) {
+          throw fail(
+            409,
+            "This upload is not assembled yet. Continue it with upload --resume, which finishes the parts first.",
+          );
+        }
         await ctx.runAction(internal.agentActions.completeMultipartUpload, {
           ...as(agent),
           videoId: input.video,
@@ -826,6 +892,8 @@ export const commands: Record<string, AgentCommand> = {
     mcp: false,
     input: z.strictObject({ video: videoId }),
     run: async (ctx, agent, input) => {
+      // Aborting deletes the stored file. Only an upload still in flight may be aborted.
+      await requirePendingUpload(ctx, agent, input.video, ["uploading"]);
       await ctx.runAction(internal.agentActions.abortVideoUpload, {
         ...as(agent),
         videoId: input.video,
@@ -932,6 +1000,7 @@ const READ_ONLY_MESSAGE =
   "This connection is read-only. Reconnect and choose full access to make changes.";
 const PREVIEW_MESSAGE = "Destructive commands are turned off on preview deployments.";
 const GENERIC_MESSAGE = "lawn could not complete this request.";
+const NOT_CONFIGURED_MESSAGE = "Agent access is not set up on this deployment yet.";
 
 function inputMessage(error: z.ZodError) {
   const issue = error.issues[0];
@@ -980,6 +1049,12 @@ export async function runAgentCommand(
   }
   if (definition.kind === "destructive" && !destructiveAgentCommandsAllowed()) {
     return { ok: false, status: 403, message: PREVIEW_MESSAGE };
+  }
+
+  // Results link back into the web app. Check that it is configured before
+  // anything is written, so a command never changes data and then fails.
+  if (!configuredSiteOrigin()) {
+    return { ok: false, status: 503, message: NOT_CONFIGURED_MESSAGE };
   }
 
   try {
