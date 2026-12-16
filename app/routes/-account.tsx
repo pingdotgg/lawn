@@ -70,6 +70,7 @@ export default function AccountPage() {
   const connections = useQuery(api.agentAuth.list, isAuthenticated ? {} : "skip");
   const revoke = useMutation(api.agentAuth.revoke);
   const [revoking, setRevoking] = useState<Id<"agentConnections"> | null>(null);
+  const [revokeError, setRevokeError] = useState<string | null>(null);
 
   if (isLoaded && !user) {
     return (
@@ -90,8 +91,12 @@ export default function AccountPage() {
 
   const handleRevoke = async (connectionId: Id<"agentConnections">) => {
     setRevoking(connectionId);
+    setRevokeError(null);
     try {
       await revoke({ connectionId });
+    } catch {
+      // The row stays, since the connection still works.
+      setRevokeError("Could not revoke that connection. Try again.");
     } finally {
       setRevoking(null);
     }
@@ -159,6 +164,11 @@ export default function AccountPage() {
           )}
 
           <h3 className="mt-10 text-sm font-bold text-[#1a1a1a]">Connections</h3>
+          {revokeError && (
+            <p className="mt-3 border-2 border-[#dc2626] bg-[#dc2626]/10 p-3 text-sm text-[#dc2626]">
+              {revokeError}
+            </p>
+          )}
           <div className="mt-3 min-h-24 border-t-2 border-[#1a1a1a]">
             {connections?.length === 0 && (
               <p className="py-4 text-sm text-[#888]">Nothing connected.</p>

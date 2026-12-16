@@ -6,6 +6,7 @@ import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { triggers } from "./functions";
 import schema from "./schema";
+import { MAX_CONNECTIONS_PER_PERSON } from "./agentAuth";
 import { generateSecret, hashSecret } from "./security";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -401,4 +402,54 @@ test("refresh tokens rotate, and reusing a spent one retires the connection", as
     await t.mutation(internal.agentAuth.authenticate, { accessHash: second.accessHash }),
   ).toBeNull();
   expect(await t.run((ctx) => ctx.db.query("agentConnections").collect())).toHaveLength(0);
+});
+
+test("a token request without redirect_uri still redeems the code, as OAuth 2.1 allows", async () => {
+  const { t } = await seed();
+  const { clientId, challenge, callback } = await connectOAuth(t);
+
+  const result = await t.mutation(internal.agentAuth.exchange, {
+    exchangeHash: await hashSecret(callback.searchParams.get("code") ?? ""),
+    accessHash: await hashSecret(generateSecret()),
+    oauth: {
+      clientId,
+      challenge,
+      refreshHash: await hashSecret(generateSecret()),
+      accessExpiresAt: Date.now() + 3_600_000,
+    },
+  });
+  expect(result).toEqual({ status: "approved", access: "full" });
+});
+
+test("a person never holds more connections than the Account page can show", async () => {
+  const { t } = await seed();
+  const first = await connect(t, OWNER, "full");
+
+  // Fill up to the cap with connections that all outlive the first one.
+  await t.run(async (ctx) => {
+    const original = await ctx.db.get(first.agent.connectionId);
+    if (!original) throw new Error("Missing connection.");
+    for (let index = 1; index < MAX_CONNECTIONS_PER_PERSON; index += 1) {
+      await ctx.db.insert("agentConnections", {
+        name: original.name,
+        userId: original.userId,
+        userName: original.userName,
+        userEmail: original.userEmail,
+        access: original.access,
+        accessExpiresAt: original.accessExpiresAt,
+        accessHash: `filler-${index}`,
+        expiresAt: original.expiresAt + index,
+      });
+    }
+  });
+
+  const newest = await connect(t, OWNER, "read");
+
+  const listed = await t.withIdentity(OWNER).query(api.agentAuth.list, {});
+  expect(listed).toHaveLength(MAX_CONNECTIONS_PER_PERSON);
+  expect(listed.some((connection) => connection._id === newest.agent.connectionId)).toBe(true);
+  // The one closest to expiring made room, and it no longer authenticates.
+  expect(
+    await t.mutation(internal.agentAuth.authenticate, { accessHash: first.accessHash }),
+  ).toBeNull();
 });

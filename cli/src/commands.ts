@@ -207,7 +207,8 @@ export function parse(name: string, args: string[]) {
   const allowed: readonly string[] = info.flags;
   for (const [key, value] of Object.entries(values)) {
     if (!allowed.includes(key)) throw new Error(`Unexpected --${key}. See lawn ${name} --help.`);
-    if (value === "") throw new Error(`Missing value for --${key}.`);
+    // An empty description is how one is cleared. Nothing else may be empty.
+    if (value === "" && key !== "description") throw new Error(`Missing value for --${key}.`);
   }
 
   const expected = info.args.split(" ").filter(Boolean).length;

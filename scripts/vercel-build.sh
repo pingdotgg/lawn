@@ -21,13 +21,17 @@ else
   preview_host="${VERCEL_BRANCH_URL:-${VERCEL_URL:-}}"
   stamp_site_url="${preview_host:+https://$preview_host}"
 fi
-cat > convex/deploymentStamp.ts <<STAMP
+# Only Vercel's own checkout is stamped. Running this script by hand must not
+# leave a developer's working tree marked as a preview.
+if [ -n "${VERCEL:-}" ]; then
+  cat > convex/deploymentStamp.ts <<STAMP
 // Written by scripts/vercel-build.sh for this build.
 export const deploymentStamp: { environment: string; siteUrl: string } = {
   environment: "$stamp_environment",
   siteUrl: "$stamp_site_url",
 };
 STAMP
+fi
 
 bunx convex deploy \
   --cmd 'bun run build' \

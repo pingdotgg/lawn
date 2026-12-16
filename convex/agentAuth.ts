@@ -23,6 +23,9 @@ const AUTHORIZATION_CODE_LIFETIME_MS = 2 * MINUTE;
 export const CONNECTION_LIFETIME_MS = 90 * 24 * 60 * MINUTE;
 const LAST_USED_RESOLUTION_MS = MINUTE;
 const EXPIRE_BATCH = 100;
+// The Account page lists this many, so a person never holds a connection they
+// cannot see and revoke.
+export const MAX_CONNECTIONS_PER_PERSON = 100;
 
 export const registerClient = internalMutation({
   args: {
@@ -70,7 +73,9 @@ export const exchange = internalMutation({
     oauth: v.optional(
       v.object({
         clientId: v.id("agentClients"),
-        redirectUri: v.string(),
+        // OAuth 2.1 clients leave this out: PKCE already binds the code. When
+        // it is sent it must match what the authorization request used.
+        redirectUri: v.optional(v.string()),
         challenge: v.string(),
         refreshHash: v.string(),
         accessExpiresAt: v.number(),
@@ -87,28 +92,36 @@ export const exchange = internalMutation({
       return { status: "expired" as const };
     }
     if (grant.status !== "approved") return { status: grant.status };
-    if (!grant.user || !grant.access) return { status: "expired" as const };
+    const { user, access } = grant;
+    if (!user || !access) return { status: "expired" as const };
     if (
       oauth &&
       (grant.oauth?.clientId !== oauth.clientId ||
-        grant.oauth.redirectUri !== oauth.redirectUri ||
+        (oauth.redirectUri !== undefined && grant.oauth.redirectUri !== oauth.redirectUri) ||
         grant.oauth.challenge !== oauth.challenge)
     ) {
       return { status: "expired" as const };
     }
 
+    // At the cap, the connection closest to expiring makes room for the new one.
+    const existing = await ctx.db
+      .query("agentConnections")
+      .withIndex("by_user_id_and_expires_at", (q) => q.eq("userId", user.userId))
+      .take(MAX_CONNECTIONS_PER_PERSON);
+    if (existing.length === MAX_CONNECTIONS_PER_PERSON) await ctx.db.delete(existing[0]._id);
+
     const expiresAt = Date.now() + CONNECTION_LIFETIME_MS;
     await ctx.db.insert("agentConnections", {
       name: grant.name,
-      ...grant.user,
-      access: grant.access,
+      ...user,
+      access,
       accessHash: args.accessHash,
       accessExpiresAt: oauth?.accessExpiresAt ?? expiresAt,
       expiresAt,
       ...(oauth ? { clientId: oauth.clientId, refreshHash: oauth.refreshHash } : {}),
     });
     await ctx.db.delete(grant._id);
-    return { status: "approved" as const, access: grant.access };
+    return { status: "approved" as const, access };
   },
 });
 
@@ -355,7 +368,7 @@ export const list = query({
       .query("agentConnections")
       .withIndex("by_user_id_and_expires_at", (q) => q.eq("userId", actor.userId))
       .order("desc")
-      .take(100);
+      .take(MAX_CONNECTIONS_PER_PERSON);
     return connections.map((connection) => ({
       _id: connection._id,
       name: connection.name,

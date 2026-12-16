@@ -1,5 +1,4 @@
-import { createWriteStream } from "node:fs";
-import { mkdir, rm, stat } from "node:fs/promises";
+import { mkdir, open, rm, stat } from "node:fs/promises";
 import { basename, extname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -18,6 +17,11 @@ const PART_CONCURRENCY = 4;
 const SIGN_BATCH = 20;
 const PART_ATTEMPTS = 4;
 const PROGRESS_INTERVAL_MS = 5000;
+
+// Quoted for a POSIX shell, so a path with spaces or quotes pastes back as one argument.
+const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+const resumeCommand = (path: string, video: string) =>
+  `lawn upload ${shellQuote(path)} --resume ${video}`;
 
 type UploadTarget = { folder: string } | { newVersionOf: string } | { resume: string };
 type Part = { partNumber: number; etag: string };
@@ -133,7 +137,7 @@ export async function upload(
     // A multipart upload keeps its finished parts, so the same file can pick up
     // where it stopped. A single PUT has nothing worth keeping.
     if (plan.strategy === "multipart") {
-      throw new Error(`${message(error)} Continue with: lawn upload ${path} --resume ${video}`);
+      throw new Error(`${message(error)} Continue with: ${resumeCommand(path, video)}`);
     }
     await request("upload-abort", { video }, token).catch(() => null);
     throw error;
@@ -148,7 +152,12 @@ export async function upload(
       token,
     );
   } catch (error) {
-    throw new Error(`${message(error)} The file is uploaded. Try again with: lawn retry ${video}`);
+    // `retry` is always safe: it restarts processing, or says so if the parts
+    // were never assembled, in which case resuming finishes them.
+    const next = uploadedParts
+      ? `The parts are uploaded. Try: lawn retry ${video}. If it says the upload is not assembled, continue with: ${resumeCommand(path, video)}`
+      : `The file is uploaded. Try again with: lawn retry ${video}`;
+    throw new Error(`${message(error)} ${next}`);
   }
 }
 
@@ -166,18 +175,25 @@ export async function download(
     : join(directory, basename(text(file.filename)));
   if (!options.output) await mkdir(directory, { recursive: true });
 
-  const response = await fetch(text(file.url));
-  if (!response.ok || !response.body) throw new Error(`Download failed (${response.status}).`);
-
-  // "wx" refuses to replace an existing file.
-  const destination = createWriteStream(path, { flags: "wx" });
-  try {
-    await pipeline(Readable.fromWeb(response.body), destination);
-  } catch (error) {
+  // Claim the path first. "wx" refuses to replace an existing file, and from
+  // here on the file is known to be ours, so cleaning up can never remove
+  // something that was already there.
+  const handle = await open(path, "wx").catch((error: unknown) => {
     const exists = error instanceof Error && "code" in error && error.code === "EEXIST";
-    if (exists) throw new Error(`${path} exists. Choose another --output or --dir.`);
+    throw exists ? new Error(`${path} exists. Choose another --output or --dir.`) : error;
+  });
+
+  try {
+    const response = await fetch(text(file.url)).catch(() => {
+      throw new Error("Could not reach storage to download the file. Check your connection.");
+    });
+    if (!response.ok || !response.body) throw new Error(`Download failed (${response.status}).`);
+    const destination = handle.createWriteStream();
+    await pipeline(Readable.fromWeb(response.body), destination);
+    return { video, path, bytes: destination.bytesWritten };
+  } catch (error) {
+    await handle.close().catch(() => null);
     await rm(path, { force: true });
     throw error;
   }
-  return { video, path, bytes: destination.bytesWritten };
 }

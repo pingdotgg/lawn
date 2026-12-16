@@ -60,7 +60,10 @@ install_lawn() {
   if [ "$os-$arch" = darwin-x64 ]; then
     codesign --force --sign - "$tmp/lawn"
   fi
-  installed=$("$tmp/lawn" --version | sed 's/.*"version":"\([^"]*\)".*/\1/')
+  # Run it before replacing anything. Kept apart from the parsing below so a
+  # binary that cannot start stops the install here.
+  output=$("$tmp/lawn" --version)
+  installed=$(printf '%s\n' "$output" | sed 's/.*"version":"\([^"]*\)".*/\1/')
   mv -f "$tmp/lawn" "$dir/lawn"
 
   printf 'Installed lawn %s at %s/lawn\n' "$installed" "$dir" >&2
