@@ -865,6 +865,14 @@ export const commands: Record<string, AgentCommand> = {
       // Two steps, and either can be the one that failed last time. Assembly
       // runs only while the multipart session is still open, so repeating this
       // command after it succeeded goes straight to processing.
+      // A failed upload can have been rolled back, which removes its file.
+      // Then there is nothing to process until it is uploaded again.
+      if (!pending.s3Key) {
+        throw fail(
+          409,
+          "This upload's file is no longer stored. Upload it again with upload --resume.",
+        );
+      }
       if (pending.s3MultipartUploadId) {
         if (!input.parts) {
           throw fail(
