@@ -153,8 +153,8 @@ export async function upload(
     throw error;
   }
 
-  // Step two: hand it to processing. The file is safely stored by now, so a
-  // failure here never needs another upload.
+  // Step two: hand it to processing. The bytes have been sent by now, so a
+  // failure here usually needs no second upload.
   try {
     return await request(
       "upload-complete",
@@ -162,11 +162,10 @@ export async function upload(
       token,
     );
   } catch (error) {
-    // `retry` is always safe: it restarts processing, or says so if the parts
-    // were never assembled, in which case resuming finishes them.
-    const next = uploadedParts
-      ? `The parts are uploaded. Try: lawn retry ${video}. If it says the upload is not assembled, continue with: ${resumeCommand(path, video)}`
-      : `The file is uploaded. Try again with: lawn retry ${video}`;
+    // `retry` is always safe to try first: it restarts processing when the
+    // file is stored. When it is not (parts never assembled, or the server
+    // rolled the upload back), it says so, and resuming sends what is missing.
+    const next = `Try: lawn retry ${video}. If it says the upload needs its parts or file again, continue with: ${resumeCommand(path, video)}`;
     throw new Error(`${message(error)} ${next}`);
   }
 }
