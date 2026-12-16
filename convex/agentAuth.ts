@@ -272,9 +272,12 @@ export const revokeUser = internalMutation({
       .take(MAX_CONNECTIONS_PER_PERSON);
     for (const connection of connections) await ctx.db.delete(connection._id);
 
-    // Approved grants are few and short-lived, so a bounded scan is enough.
-    const grants = await ctx.db.query("agentGrants").withIndex("by_expires_at").take(1000);
-    const approved = grants.filter((grant) => grant.user?.userId === args.userId);
+    // Approvals that were granted but not redeemed yet. Looked up by person,
+    // so none is missed however many other requests are pending.
+    const approved = await ctx.db
+      .query("agentGrants")
+      .withIndex("by_user_id", (q) => q.eq("user.userId", args.userId))
+      .take(1000);
     for (const grant of approved) await ctx.db.delete(grant._id);
 
     return { connections: connections.length, grants: approved.length };

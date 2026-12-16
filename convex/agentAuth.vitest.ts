@@ -509,6 +509,18 @@ test("revoking a person cuts off every connection and approval they hold", async
   const cli = await connect(t, OWNER, "full");
   const other = await connect(t, VIEWER, "full");
 
+  // Plenty of other pending requests, which must not hide the owner's.
+  await t.run(async (ctx) => {
+    for (let index = 0; index < 1100; index += 1) {
+      await ctx.db.insert("agentGrants", {
+        approvalHash: `noise-${index}`,
+        name: "noise",
+        status: "pending",
+        expiresAt: Date.now() + index,
+      });
+    }
+  });
+
   // An approval the owner granted that has not been redeemed yet.
   const code = generateSecret();
   const exchangeHash = await hashSecret(generateSecret());
