@@ -59,15 +59,15 @@ export default function TeamPage() {
 
   // Empty background of the team grid = move a folder to the top level.
   const teamId = team?._id;
-  const canCreateProject =
-    !!team && team.role !== "viewer" && billing?.hasActiveSubscription === true;
+  const canMoveProject = !isHeld && !!team && team.role !== "viewer";
+  const canCreateProject = canMoveProject && billing?.hasActiveSubscription === true;
   const canManageMembers = !isHeld && (team?.role === "owner" || team?.role === "admin");
   const {
     ref: gridDropRef,
     isDraggedOver: gridDraggedOver,
     canDropHere: gridCanDrop,
   } = useFolderDropTarget<HTMLDivElement>({
-    disabled: !canCreateProject,
+    disabled: !canMoveProject,
     targetProjectId: undefined, // top level
     teamId: teamId as Id<"teams">,
     onMove: (payload) => handleDropMove(payload, undefined),
@@ -166,7 +166,8 @@ export default function TeamPage() {
     }
   };
 
-  const needsBilling = team?.role === "owner" && billing?.hasActiveSubscription === false;
+  const unpaid = canMoveProject && billing?.hasActiveSubscription === false;
+  const needsBilling = unpaid && team.role === "owner";
   const billingPath = team ? teamSettingsPath(team.slug) : null;
 
   return (
@@ -228,6 +229,11 @@ export default function TeamPage() {
                     Activate billing first, then create your first project.
                   </CardDescription>
                 )}
+                {unpaid && team.role !== "owner" && (
+                  <CardDescription>
+                    Ask the team owner to set up billing before you create a project.
+                  </CardDescription>
+                )}
               </CardHeader>
               {canCreateProject && (
                 <CardContent>
@@ -270,7 +276,7 @@ export default function TeamPage() {
                 project={project}
                 onOpen={() => navigate({ to: projectPath(team.slug, project._id) })}
                 onDelete={canCreateProject ? handleDeleteProject : undefined}
-                onMove={canCreateProject ? (p) => setMoveTarget(p) : undefined}
+                onMove={canMoveProject ? (p) => setMoveTarget(p) : undefined}
                 dnd={
                   teamId
                     ? {
@@ -280,7 +286,7 @@ export default function TeamPage() {
                         // renders root folders, so a folder's own descendants are
                         // never visible here as drop targets. `projects.move`
                         // still enforces the cycle guard server-side.
-                        disabled: !canCreateProject,
+                        disabled: !canMoveProject,
                         onDropMove: handleDropMove,
                       }
                     : undefined

@@ -135,10 +135,9 @@ export function usePaginatedQuery(ref: FunctionReference<"query">, args: QueryAr
 }
 
 function unsupported(): never {
-  const message =
-    "This action needs a live workspace. The local demo only saves comments until reload.";
-  window.alert(message);
-  throw new Error(message);
+  throw new Error(
+    "This action needs a live workspace. The local demo only saves comments until reload.",
+  );
 }
 
 async function createComment(input: CommentInput) {

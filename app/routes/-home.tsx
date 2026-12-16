@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
+import { Check } from "lucide-react";
 import { MarketingFooter } from "@/components/MarketingFooter";
 
 function HomeNavActions({ scrolled }: { scrolled: boolean }) {
@@ -278,19 +279,19 @@ export default function Homepage() {
 
                   <ul className="space-y-4 text-lg font-medium">
                     <li className="flex items-start gap-3">
-                      <span className="font-black text-[#7cb87c]">✓</span>
+                      <Check aria-hidden="true" className="h-7 w-4.5 shrink-0 text-[#7cb87c]" />
                       Stupidly fast
                     </li>
                     <li className="flex items-start gap-3">
-                      <span className="font-black text-[#7cb87c]">✓</span>
+                      <Check aria-hidden="true" className="h-7 w-4.5 shrink-0 text-[#7cb87c]" />
                       Invite the whole team
                     </li>
                     <li className="flex items-start gap-3">
-                      <span className="font-black text-[#7cb87c]">✓</span>
+                      <Check aria-hidden="true" className="h-7 w-4.5 shrink-0 text-[#7cb87c]" />
                       Just what you need
                     </li>
                     <li className="flex items-start gap-3">
-                      <span className="font-black text-[#7cb87c]">✓</span>
+                      <Check aria-hidden="true" className="h-7 w-4.5 shrink-0 text-[#7cb87c]" />
                       Fully open source
                     </li>
                   </ul>
@@ -351,16 +352,20 @@ export default function Homepage() {
 
               <ul className="mb-8 flex-grow space-y-4 text-lg font-bold">
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> Unlimited seats
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  Unlimited seats
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> Unlimited projects
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  Unlimited projects
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> Unlimited clients
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  Unlimited clients
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> 100GB Storage
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  100GB Storage
                 </li>
               </ul>
 
@@ -391,16 +396,20 @@ export default function Homepage() {
 
               <ul className="mb-8 flex-grow space-y-4 text-lg font-bold">
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> Unlimited seats
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  Unlimited seats
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> Unlimited projects
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  Unlimited projects
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> Unlimited clients
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  Unlimited clients
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> 1TB Storage (Whoa)
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  1TB Storage (Whoa)
                 </li>
               </ul>
 

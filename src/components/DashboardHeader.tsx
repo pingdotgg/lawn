@@ -17,6 +17,9 @@ import { TeamSwitcher } from "@/components/teams/TeamSwitcher";
 function SearchButton() {
   const palette = useCommandPalette();
   const { mounted } = useTheme();
+  const prewarmSearch = useRoutePrewarmIntent(async () => {
+    await import("../../app/routes/dashboard/-commandPalette");
+  });
   if (!palette) return null;
 
   // Decided after mount so server and client markup match; the fixed width
@@ -26,6 +29,7 @@ function SearchButton() {
   return (
     <button
       type="button"
+      {...prewarmSearch}
       onClick={() => palette.setOpen(true)}
       className="flex h-10 items-center gap-2 border-2 border-(--border-subtle) px-2 font-mono text-xs text-[#888] transition-colors hover:border-(--border)! hover:text-[#1a1a1a]"
       aria-label="Search"

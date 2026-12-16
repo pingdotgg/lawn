@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { Check } from "lucide-react";
 import { MarketingLayout } from "@/components/MarketingLayout";
 
 export default function PricingPage() {
@@ -34,16 +35,20 @@ export default function PricingPage() {
 
               <ul className="mb-8 flex-grow space-y-4 text-lg font-bold">
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">&#10003;</span> Unlimited seats
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  Unlimited seats
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">&#10003;</span> Unlimited projects
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  Unlimited projects
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">&#10003;</span> Unlimited clients
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  Unlimited clients
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">&#10003;</span> 100GB Storage
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  100GB Storage
                 </li>
               </ul>
 
@@ -74,16 +79,20 @@ export default function PricingPage() {
 
               <ul className="mb-8 flex-grow space-y-4 text-lg font-bold">
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">&#10003;</span> Unlimited seats
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  Unlimited seats
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">&#10003;</span> Unlimited projects
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  Unlimited projects
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">&#10003;</span> Unlimited clients
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  Unlimited clients
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">&#10003;</span> 1TB Storage
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  1TB Storage
                 </li>
               </ul>
 
