@@ -29,6 +29,16 @@ export function number(value: unknown): number {
   return value;
 }
 
+/** An error that carries extra fields for the JSON printed on stderr. */
+export class CliError extends Error {
+  constructor(
+    message: string,
+    readonly details: Json,
+  ) {
+    super(message);
+  }
+}
+
 export const message = (error: unknown) =>
   error instanceof Error ? error.message : "lawn request failed.";
 

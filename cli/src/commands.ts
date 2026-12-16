@@ -179,7 +179,8 @@ Help: lawn <command> --help · Version: lawn --version`;
     return `lawn: video review from the terminal\n\nRun lawn login once, then lawn whoami.\n\n${list}\n\n${examples}\n\n${guide}`;
   }
 
-  const info = table[name];
+  // Own entries only, so a name like "constructor" is just an unknown command.
+  const info = isCommand(name) ? table[name] : undefined;
   if (!info) return help();
   const options = info.flags.map((key) => {
     const flag = flags[key];
