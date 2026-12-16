@@ -170,33 +170,16 @@ const agentAction = customAction(rawInternalAction, {
     ctx,
     { agentConnectionId },
     extra: { audit?: string },
-  ): Promise<{
-    ctx: { actor: Actor };
-    args: Record<string, never>;
-    onSuccess?: (result: { args: Record<string, unknown> }) => Promise<void>;
-  }> => {
+  ): Promise<{ ctx: { actor: Actor }; args: Record<string, never> }> => {
     const actor: Actor | null = await ctx.runQuery(internal.agentAuth.connectionActor, {
       connectionId: agentConnectionId,
     });
     if (!actor) throw new ConvexError(REVOKED_MESSAGE);
 
     // An action with an audit name changes something. Its writes go through
-    // internal mutations, so the read-only check and the audit row live here.
-    const { audit } = extra;
-    if (!audit) return { ctx: { actor }, args: {} };
-    if (actor.agent?.access !== "full") throw new ConvexError(READ_ONLY_MESSAGE);
-
-    return {
-      ctx: { actor },
-      args: {},
-      onSuccess: async ({ args }) => {
-        await ctx.runMutation(internal.agentAuth.recordAudit, {
-          connectionId: agentConnectionId,
-          action: audit,
-          args: auditArgs(args),
-        });
-      },
-    };
+    // internal mutations, so the read-only check lives here.
+    if (extra.audit && actor.agent?.access !== "full") throw new ConvexError(READ_ONLY_MESSAGE);
+    return { ctx: { actor }, args: {} };
   },
 });
 
@@ -237,7 +220,13 @@ export function agentTwinMutation<Args extends DefaultFunctionArgs, Returns>(
   return agentMutation({ ...definition, audit });
 }
 
-/** Pass `audit` for an action that changes something; omit it for reads. */
+/**
+ * Pass `audit` for an action that changes something; omit it for reads.
+ *
+ * An action is not one transaction: it can commit part of its work and then
+ * fail, or outlive the connection that started it. So its audit row is written
+ * before it runs, recording that the agent started this change.
+ */
 export function agentTwinAction<Args extends DefaultFunctionArgs, Returns>(
   registered: RegisteredAction<"public", Args, Returns>,
   audit?: string,
@@ -245,5 +234,20 @@ export function agentTwinAction<Args extends DefaultFunctionArgs, Returns>(
   const definition = definitionOf(registered) as {
     handler: (ctx: ActorActionCtx, args: Args) => Returns;
   };
-  return agentAction({ ...definition, audit });
+  if (!audit) return agentAction(definition);
+
+  return agentAction({
+    ...definition,
+    audit,
+    handler: async (ctx: ActorActionCtx, args: Args) => {
+      const connectionId = ctx.actor?.agent?.connectionId;
+      if (!connectionId) throw new ConvexError(REVOKED_MESSAGE);
+      await ctx.runMutation(internal.agentAuth.recordAudit, {
+        connectionId,
+        action: audit,
+        args: auditArgs(args),
+      });
+      return await definition.handler(ctx, args);
+    },
+  });
 }
