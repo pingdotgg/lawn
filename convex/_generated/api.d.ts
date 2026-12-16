@@ -14,6 +14,8 @@ import type * as agentAuth from "../agentAuth.js";
 import type * as agentAuthTables from "../agentAuthTables.js";
 import type * as agentCommands from "../agentCommands.js";
 import type * as agentHttp from "../agentHttp.js";
+import type * as agentMcp from "../agentMcp.js";
+import type * as agentOAuth from "../agentOAuth.js";
 import type * as auth from "../auth.js";
 import type * as billing from "../billing.js";
 import type * as billingHelpers from "../billingHelpers.js";
@@ -55,6 +57,8 @@ declare const fullApi: ApiFromModules<{
   agentAuthTables: typeof agentAuthTables;
   agentCommands: typeof agentCommands;
   agentHttp: typeof agentHttp;
+  agentMcp: typeof agentMcp;
+  agentOAuth: typeof agentOAuth;
   auth: typeof auth;
   billing: typeof billing;
   billingHelpers: typeof billingHelpers;
