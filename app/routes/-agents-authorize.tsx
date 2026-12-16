@@ -114,8 +114,17 @@ export default function AgentAuthorizePage({ code }: { code: string }) {
           value={user.primaryEmailAddress?.emailAddress ?? user.fullName ?? "You"}
         />
         <Detail label="Type" value={request.source === "mcp" ? "MCP connection" : "CLI login"} />
-        {request.redirectOrigin && <Detail label="Returns to" value={request.redirectOrigin} />}
       </dl>
+      {request.redirectOrigin && (
+        // Never shortened: the end of a long host name is the part that says
+        // who really receives the access.
+        <p className="mt-4 text-sm text-[#888]">
+          The name above comes from the app and is not verified. After you answer, you are sent to{" "}
+          <span className="font-mono font-bold break-all text-[#1a1a1a]">
+            {request.redirectOrigin}
+          </span>
+        </p>
+      )}
 
       <label className="mt-6 block">
         <span className="text-sm font-bold text-[#1a1a1a]">Access</span>

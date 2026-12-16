@@ -17,27 +17,28 @@ const MAX_BODY_BYTES = 1024 * 1024;
 const LOGIN_POLL_INTERVAL_SECONDS = 3;
 const LOGIN_EXPIRES_IN_SECONDS = 600;
 
-// These endpoints are anonymous by nature. Each is capped per caller and as a
-// whole. The caller key is the proxy-reported address: good enough to stop one
-// noisy client, and the overall cap holds when someone lies about it.
+// These endpoints are anonymous by nature, so each is capped as a whole. There
+// is deliberately no per-caller limit: the only caller identity available is a
+// forwarded header anyone can set, and keying on it would let a caller create
+// rate-limit state without bound.
 export const agentRateLimiter = new RateLimiter(components.rateLimiter, {
-  agentLogin: { kind: "fixed window", rate: 600, period: MINUTE },
-  agentLoginByCaller: { kind: "fixed window", rate: 20, period: MINUTE },
+  agentLogin: { kind: "fixed window", rate: 300, period: MINUTE },
   agentPoll: { kind: "fixed window", rate: 12_000, period: MINUTE, shards: 8 },
-  agentPollByCaller: { kind: "fixed window", rate: 240, period: MINUTE },
-  oauthRegister: { kind: "fixed window", rate: 300, period: MINUTE },
-  oauthRegisterByCaller: { kind: "fixed window", rate: 10, period: MINUTE },
-  oauthAuthorize: { kind: "fixed window", rate: 1200, period: MINUTE },
-  oauthAuthorizeByCaller: { kind: "fixed window", rate: 40, period: MINUTE },
+  // Registrations are kept, so this one is tight.
+  oauthRegister: { kind: "fixed window", rate: 60, period: MINUTE },
+  oauthAuthorize: { kind: "fixed window", rate: 600, period: MINUTE },
+  oauthToken: { kind: "fixed window", rate: 6000, period: MINUTE, shards: 8 },
 });
 
-type AnonymousEndpoint = "agentLogin" | "agentPoll" | "oauthRegister" | "oauthAuthorize";
+type AnonymousEndpoint =
+  | "agentLogin"
+  | "agentPoll"
+  | "oauthRegister"
+  | "oauthAuthorize"
+  | "oauthToken";
 
-/** False when this caller, or the endpoint as a whole, is over its limit. */
-export async function withinRateLimit(ctx: ActionCtx, request: Request, name: AnonymousEndpoint) {
-  const caller = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "direct";
-  const byCaller = await agentRateLimiter.limit(ctx, `${name}ByCaller`, { key: caller });
-  if (!byCaller.ok) return false;
+/** False when the endpoint is over its limit. */
+export async function withinRateLimit(ctx: ActionCtx, name: AnonymousEndpoint) {
   return (await agentRateLimiter.limit(ctx, name)).ok;
 }
 
@@ -112,7 +113,7 @@ const loginInput = z.strictObject({
 
 /** Starts a CLI login. The approval URL goes to the person; the device code stays with the CLI. */
 export const login = httpAction(async (ctx, request) => {
-  if (!(await withinRateLimit(ctx, request, "agentLogin"))) return tooManyRequests();
+  if (!(await withinRateLimit(ctx, "agentLogin"))) return tooManyRequests();
   // Without a site URL there is no approval page to send the person to.
   const site = configuredSiteOrigin();
   if (!site) return errorResponse(503, NOT_CONFIGURED);
@@ -141,7 +142,7 @@ const pollInput = z.strictObject({ deviceCode: z.string().regex(SECRET_PATTERN) 
 
 /** The first poll after approval consumes the request and returns the token, once. */
 export const poll = httpAction(async (ctx, request) => {
-  if (!(await withinRateLimit(ctx, request, "agentPoll"))) return tooManyRequests();
+  if (!(await withinRateLimit(ctx, "agentPoll"))) return tooManyRequests();
 
   const input = pollInput.safeParse(await readJson(request));
   if (!input.success) return errorResponse(400, "Invalid poll request.");

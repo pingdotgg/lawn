@@ -67,18 +67,33 @@ function parts(value: unknown): Part[] {
   });
 }
 
+// Storage reports each part's MD5 as its ETag. A part that is already there
+// only counts when it matches this file: the local file may have been replaced
+// by another export of the same size since the upload was interrupted.
+async function matchesLocalFile(file: ReturnType<typeof Bun.file>, part: Part, partSize: number) {
+  const offset = (part.partNumber - 1) * partSize;
+  const hash = new Bun.CryptoHasher("md5");
+  hash.update(await file.slice(offset, offset + partSize).arrayBuffer());
+  return hash.digest("hex") === part.etag.replaceAll('"', "").toLowerCase();
+}
+
 // The server chose the part size and count, and reports what already arrived.
 // The CLI only fills in the gaps.
 async function uploadParts(token: string, video: string, path: string, plan: Json) {
   const partSize = number(plan.partSizeBytes);
   const partCount = number(plan.partCount);
-  const done = parts(plan.uploadedParts);
+  const file = Bun.file(path);
+
+  // Anything that does not match is sent again, which replaces that part.
+  const done: Part[] = [];
+  for (const part of parts(plan.uploadedParts)) {
+    if (await matchesLocalFile(file, part, partSize)) done.push(part);
+  }
   const have = new Set(done.map((part) => part.partNumber));
   const missing = Array.from({ length: partCount }, (_, index) => index + 1).filter(
     (partNumber) => !have.has(partNumber),
   );
 
-  const file = Bun.file(path);
   let uploaded = done.length;
   let lastReport = 0;
   const report = () => {
