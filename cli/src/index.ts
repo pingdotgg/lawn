@@ -2,9 +2,18 @@ import { spawnSync } from "node:child_process";
 import { basename, dirname } from "node:path";
 import skill from "../../public/skill.md" with { type: "text" };
 import { version } from "../package.json";
-import { login, logout, message, PRODUCTION_ORIGIN, readToken, request } from "./client";
+import {
+  CliError,
+  type Json,
+  login,
+  logout,
+  message,
+  PRODUCTION_ORIGIN,
+  readToken,
+  request,
+} from "./client";
 import { help, integer, isCommand, parse } from "./commands";
-import { download, upload } from "./files";
+import { describeFile, download, upload } from "./files";
 
 declare const LAWN_BUILD_VERSION: string | undefined;
 const buildVersion = typeof LAWN_BUILD_VERSION === "string" ? LAWN_BUILD_VERSION : version;
@@ -26,7 +35,14 @@ async function selfUpdate() {
   const result = spawnSync("sh", ["-s"], {
     input: script,
     stdio: ["pipe", 2, 2],
-    env: { ...process.env, LAWN_VERSION: "", LAWN_INSTALL_DIR: dirname(process.execPath) },
+    // Latest release, from the official source, into the directory this binary
+    // runs from. Nothing in the caller's environment may point it elsewhere.
+    env: {
+      ...process.env,
+      LAWN_VERSION: "",
+      LAWN_RELEASES_URL: "",
+      LAWN_INSTALL_DIR: dirname(process.execPath),
+    },
   });
   if (result.status !== 0) throw new Error("Update failed. Check the installer output.");
   return { installed: process.execPath, next: "lawn --version" };
@@ -152,17 +168,26 @@ async function run([name, ...args]: string[]) {
       if (values.title && positionals.length > 1) {
         throw new Error("--title names one video. Upload files one at a time to title them.");
       }
+      // Check every file before sending any, so a typo in the last path does
+      // not surface after the first ones are already uploaded.
+      for (const path of positionals) await describeFile(path);
+
       // One at a time: each file already uploads its parts in parallel.
-      const uploaded = [];
+      const uploaded: Json[] = [];
       for (const path of positionals) {
-        uploaded.push(
-          await upload(
-            token,
-            path,
-            { folder },
-            { title: values.title, description: values.description },
-          ),
-        );
+        try {
+          uploaded.push(
+            await upload(
+              token,
+              path,
+              { folder },
+              { title: values.title, description: values.description },
+            ),
+          );
+        } catch (error) {
+          // Report what did finish, so nothing gets uploaded twice on a retry.
+          throw new CliError(message(error), { uploaded, failed: path });
+        }
       }
       return { uploaded };
     }
@@ -175,6 +200,7 @@ try {
   const result = await run(process.argv.slice(2));
   console.log(typeof result === "string" ? result : JSON.stringify(result));
 } catch (error) {
-  console.error(JSON.stringify({ error: message(error) }));
+  const details = error instanceof CliError ? error.details : {};
+  console.error(JSON.stringify({ error: message(error), ...details }));
   process.exitCode = 1;
 }

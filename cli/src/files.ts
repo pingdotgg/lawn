@@ -26,7 +26,7 @@ const resumeCommand = (path: string, video: string) =>
 type UploadTarget = { folder: string } | { newVersionOf: string } | { resume: string };
 type Part = { partNumber: number; etag: string };
 
-async function describeFile(path: string) {
+export async function describeFile(path: string) {
   const contentType = CONTENT_TYPES[extname(path).toLowerCase()];
   if (!contentType) throw new Error(`${path}: unsupported format. Use mp4, m4v, mov, webm or mkv.`);
   const info = await stat(path).catch(() => null);
