@@ -3,7 +3,7 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { httpAction, type ActionCtx } from "./_generated/server";
 import type { AgentAccess } from "./auth";
-import { noStore, readJson, readText, tooManyRequests, withinRateLimit } from "./agentHttp";
+import { noStore, readJson, readText, withinRateLimit } from "./agentHttp";
 import { agentApiOrigin, configuredSiteOrigin } from "./deployment";
 import { generateSecret, hashSecret } from "./security";
 
@@ -34,6 +34,14 @@ const cors = {
 const reply = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { ...cors, ...noStore, pragma: "no-cache" } });
 const oauthError = (error: string, status = 400) => reply({ error }, status);
+
+// With the same headers as every other response here, so a browser client
+// sees the 429 itself and not an opaque cross-origin failure.
+const tooManyRequests = () =>
+  Response.json(
+    { error: "temporarily_unavailable" },
+    { status: 429, headers: { ...cors, ...noStore, "retry-after": "60" } },
+  );
 
 export const preflight = httpAction(async () => new Response(null, { status: 204, headers: cors }));
 
