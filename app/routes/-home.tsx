@@ -3,8 +3,11 @@ import { Link } from "@tanstack/react-router";
 import { Check } from "lucide-react";
 import { MarketingFooter } from "@/components/MarketingFooter";
 
+const navLinkClassName =
+  "underline-offset-4 hover:underline max-sm:flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center max-sm:justify-center";
+
 function HomeNavActions({ scrolled }: { scrolled: boolean }) {
-  const startClassName = `inline-flex min-w-[76px] justify-center px-4 py-2 border-2 transition-colors ${scrolled ? "border-[#1a1a1a] hover:bg-[#1a1a1a] hover:text-[#f0f0e8]" : "border-[#f0f0e8] hover:bg-[#f0f0e8] hover:text-[#1a1a1a]"}`;
+  const startClassName = `inline-flex min-w-[76px] justify-center border-2 px-4 py-2 transition-colors max-sm:min-h-11 max-sm:items-center ${scrolled ? "border-[#1a1a1a] hover:bg-[#1a1a1a] hover:text-[#f0f0e8]" : "border-[#f0f0e8] hover:bg-[#f0f0e8] hover:text-[#1a1a1a]"}`;
 
   return (
     <Link to="/sign-in" className={startClassName}>
@@ -53,7 +56,7 @@ export default function Homepage() {
     >
       {/* Minimal nav */}
       <nav
-        className={`fixed top-0 z-50 flex w-full items-center justify-between px-3 py-3 transition-all duration-200 sm:px-6 sm:py-4 ${scrolled ? "border-b-2 border-[#1a1a1a] bg-[#f0f0e8] text-[#1a1a1a]" : "bg-transparent text-[#f0f0e8] drop-shadow-md"}`}
+        className={`fixed top-0 z-50 flex w-full items-center justify-between px-3 py-2.5 transition-all duration-200 sm:px-6 sm:py-4 ${scrolled ? "border-b-2 border-[#1a1a1a] bg-[#f0f0e8] text-[#1a1a1a]" : "bg-transparent text-[#f0f0e8] drop-shadow-md"}`}
       >
         <div className="flex items-center gap-4">
           <span
@@ -62,11 +65,11 @@ export default function Homepage() {
             lawn.
           </span>
         </div>
-        <div className="flex items-center gap-3 text-xs font-bold tracking-wide uppercase sm:gap-6 sm:text-sm">
-          <a href="#pricing" className="py-3 underline-offset-4 hover:underline sm:py-0">
+        <div className="flex items-center gap-3 text-xs font-bold tracking-wide uppercase max-sm:whitespace-nowrap sm:gap-6 sm:text-sm">
+          <a href="#pricing" className={navLinkClassName}>
             Pricing
           </a>
-          <Link to="/compare/frameio" className="py-3 underline-offset-4 hover:underline sm:py-0">
+          <Link to="/compare/frameio" className={navLinkClassName}>
             Compare
           </Link>
           <HomeNavActions scrolled={scrolled} />

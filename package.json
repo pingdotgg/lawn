@@ -14,7 +14,7 @@
     "start": "vite preview --port 5296",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint app src convex cli --ignore-pattern 'convex/_generated/**'",
+    "lint": "eslint app src convex cli mock --ignore-pattern 'convex/_generated/**'",
     "test": "bun run test:unit && bun run test:convex",
     "test:unit": "bun test",
     "test:convex": "vitest run",
