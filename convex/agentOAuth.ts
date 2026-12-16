@@ -109,7 +109,7 @@ const registration = z.object({
 });
 
 export const register = httpAction(async (ctx, request) => {
-  if (!(await withinRateLimit(ctx, request, "oauthRegister"))) return tooManyRequests();
+  if (!(await withinRateLimit(ctx, "oauthRegister"))) return tooManyRequests();
 
   const input = registration.safeParse(await readJson(request));
   if (!input.success) return oauthError("invalid_client_metadata");
@@ -168,7 +168,7 @@ function callbackUrl(redirectUri: string, state: string, error: string) {
 
 /** Validates the request, parks it as a pending grant, and sends the browser to the approval page. */
 export const authorize = httpAction(async (ctx, request) => {
-  if (!(await withinRateLimit(ctx, request, "oauthAuthorize"))) return tooManyRequests();
+  if (!(await withinRateLimit(ctx, "oauthAuthorize"))) return tooManyRequests();
   // Without a site URL there is no approval page to send the person to.
   const site = configuredSiteOrigin();
   if (!site) return oauthError("temporarily_unavailable", 503);
@@ -260,6 +260,11 @@ type FormRequest =
 /** Shared front half of /oauth/token and /oauth/revoke: a form body from an authenticated client. */
 async function authenticatedForm(ctx: ActionCtx, request: Request): Promise<FormRequest> {
   const refuse = (error: string) => ({ ok: false as const, response: oauthError(error) });
+
+  // Token and revocation requests are anonymous until the client is checked.
+  if (!(await withinRateLimit(ctx, "oauthToken"))) {
+    return { ok: false as const, response: tooManyRequests() };
+  }
 
   const type = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
   if (type !== "application/x-www-form-urlencoded") return refuse("invalid_request");
