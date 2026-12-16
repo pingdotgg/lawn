@@ -40,7 +40,15 @@ const oauthError = (error: string, status = 400) => reply({ error }, status);
 const tooManyRequests = () =>
   Response.json(
     { error: "temporarily_unavailable" },
-    { status: 429, headers: { ...cors, ...noStore, "retry-after": "60" } },
+    {
+      status: 429,
+      headers: {
+        ...cors,
+        ...noStore,
+        "retry-after": "60",
+        "access-control-expose-headers": "Retry-After",
+      },
+    },
   );
 
 export const preflight = httpAction(async () => new Response(null, { status: 204, headers: cors }));
