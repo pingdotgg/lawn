@@ -22,5 +22,5 @@
     "isolatedModules": true,
     "incremental": true
   },
-  "exclude": ["node_modules", "build", "dist"]
+  "exclude": ["node_modules", "build", "dist", "cli"]
 }
