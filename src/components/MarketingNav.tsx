@@ -11,7 +11,7 @@ export function MarketingNav() {
           lawn.
         </Link>
       </div>
-      <div className="flex items-center gap-2 text-xs font-bold tracking-wide uppercase max-[360px]:gap-1 max-[360px]:tracking-normal max-sm:whitespace-nowrap max-sm:*:flex max-sm:*:min-h-11 max-sm:*:min-w-11 max-sm:*:items-center max-sm:*:justify-center sm:gap-6 sm:text-sm">
+      <div className="flex items-center gap-2 text-xs font-bold tracking-wide uppercase max-[360px]:tracking-normal max-sm:whitespace-nowrap max-sm:*:flex max-sm:*:min-h-11 max-sm:*:min-w-11 max-sm:*:items-center max-sm:*:justify-center sm:gap-6 sm:text-sm">
         <Link to="/pricing" className="underline-offset-4 hover:underline">
           Pricing
         </Link>
