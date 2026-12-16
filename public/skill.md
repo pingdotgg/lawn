@@ -51,7 +51,7 @@ lawn download <video> --dir ./originals
 ```
 
 - Formats: mp4, m4v, mov, webm, mkv. Up to 75 GiB. Uploading needs an active team subscription and free storage.
-- Large files upload in parts. If one is interrupted, the error prints the exact `lawn upload <file> --resume <video>` command to continue.
+- Large files upload in parts. If an upload fails, the error prints the exact command to recover: `lawn retry <video>` restarts processing, and `lawn upload --resume <video> -- <file>` sends whatever is missing.
 - After upload the video is `processing` until playback is ready. Check with `lawn video <video>`.
 - `download` saves the original file and never overwrites. Uploads are CLI only: the hosted MCP server cannot read local files.
 
