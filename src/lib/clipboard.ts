@@ -41,3 +41,9 @@ export async function copyTextToClipboard(text: string) {
     }
   }
 }
+
+/** Title on the first line, URL on the next, so one paste drops both into chat. */
+export function formatLinkWithTitle(title: string | undefined, url: string) {
+  const trimmed = title?.trim();
+  return trimmed ? `${trimmed}\n${url}` : url;
+}

@@ -19,6 +19,7 @@ import {
   MoreVertical,
   Trash2,
   Link as LinkIcon,
+  ClipboardType,
   Grid3X3,
   LayoutList,
   Download,
@@ -48,7 +49,7 @@ import { Input } from "@/components/ui/input";
 import { Id } from "@convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
 import { projectPath, teamHomePath, videoPath, watchPath } from "@/lib/routes";
-import { copyTextToClipboard } from "@/lib/clipboard";
+import { copyTextToClipboard, formatLinkWithTitle } from "@/lib/clipboard";
 import { ProjectCard } from "@/components/projects/ProjectCard";
 import { MoveProjectDialog } from "@/components/projects/MoveProjectDialog";
 import { MoveVideoDialog, type MoveVideoTarget } from "@/components/videos/MoveVideoDialog";
@@ -714,7 +715,15 @@ export default function ProjectPage({
   }, []);
 
   const handleShareVideo = useCallback(
-    async (video: { _id: Id<"videos">; publicId?: string; visibility: "public" | "private" }) => {
+    async (
+      video: {
+        _id: Id<"videos">;
+        title: string;
+        publicId?: string;
+        visibility: "public" | "private";
+      },
+      withTitle = false,
+    ) => {
       if (sharePendingRef.current) return;
       sharePendingRef.current = true;
       setSharePending(true);
@@ -725,9 +734,10 @@ export default function ProjectPage({
       const path = publicWatchPath ?? videoPath(resolvedTeamSlug, projectId, video._id);
       const origin = typeof window !== "undefined" ? window.location.origin : "";
       const url = `${origin}${path}`;
+      const text = withTitle ? formatLinkWithTitle(video.title, url) : url;
 
       try {
-        const copied = await copyTextToClipboard(url);
+        const copied = await copyTextToClipboard(text);
         if (!shareRequestEpochRef.current.isCurrent(requestEpoch)) return;
         sharePendingRef.current = false;
         setSharePending(false);
@@ -738,7 +748,7 @@ export default function ProjectPage({
         showShareToast(
           {
             tone: "success",
-            message: publicWatchPath ? "Share link copied" : "Private dashboard link copied",
+            message: `${publicWatchPath ? "Share link" : "Private dashboard link"} copied${withTitle ? " with title" : ""}`,
           },
           true,
         );
@@ -1048,6 +1058,16 @@ export default function ProjectPage({
                               <LinkIcon className="mr-2 h-4 w-4" />
                               Share
                             </DropdownMenuItem>
+                            <DropdownMenuItem
+                              disabled={sharePending}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void handleShareVideo(video, true);
+                              }}
+                            >
+                              <ClipboardType className="mr-2 h-4 w-4" />
+                              Copy link with title
+                            </DropdownMenuItem>
                             {canUpload && (
                               <DropdownMenuItem
                                 onClick={(e) => {
@@ -1287,6 +1307,16 @@ export default function ProjectPage({
                         >
                           <LinkIcon className="mr-2 h-4 w-4" />
                           Share
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          disabled={sharePending}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleShareVideo(video, true);
+                          }}
+                        >
+                          <ClipboardType className="mr-2 h-4 w-4" />
+                          Copy link with title
                         </DropdownMenuItem>
                         {canUpload && (
                           <DropdownMenuItem
