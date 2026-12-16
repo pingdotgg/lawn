@@ -307,6 +307,18 @@ export const token = httpAction(async (ctx, request) => {
   if (form.ok === false) return form.response;
   const { params, client } = form;
 
+  // A missing parameter is a malformed request. Only a value that is present
+  // and wrong is an invalid grant or an unsupported grant type.
+  const grantType = params.get("grant_type");
+  if (!grantType) return oauthError("invalid_request");
+  const required =
+    grantType === "authorization_code"
+      ? ["code", "code_verifier"]
+      : grantType === "refresh_token"
+        ? ["refresh_token"]
+        : [];
+  if (required.some((name) => !params.get(name))) return oauthError("invalid_request");
+
   const access = generateSecret();
   const refresh = generateSecret();
   const tokens = {
@@ -316,7 +328,8 @@ export const token = httpAction(async (ctx, request) => {
   };
 
   let granted: AgentAccess;
-  switch (params.get("grant_type")) {
+  let accessExpiresAt = tokens.accessExpiresAt;
+  switch (grantType) {
     case "authorization_code": {
       const verifier = params.get("code_verifier") ?? "";
       if (!/^[A-Za-z0-9._~-]{43,128}$/.test(verifier)) return oauthError("invalid_grant");
@@ -336,13 +349,17 @@ export const token = httpAction(async (ctx, request) => {
       break;
     }
     case "refresh_token": {
+      const scopes = params.get("scope")?.split(" ").filter(Boolean) ?? [];
       const result = await ctx.runMutation(internal.agentAuth.refresh, {
         clientId: client._id,
         previous: await hashSecret(params.get("refresh_token") ?? ""),
+        wantsWrite: scopes.includes(WRITE_SCOPE),
         ...tokens,
       });
-      if (!result) return oauthError("invalid_grant");
+      if (result.status !== "rotated") return oauthError(result.status);
       granted = result.access;
+      // The connection may end before the usual hour is up.
+      accessExpiresAt = result.accessExpiresAt;
       break;
     }
     default:
@@ -353,7 +370,7 @@ export const token = httpAction(async (ctx, request) => {
     access_token: access,
     refresh_token: refresh,
     token_type: "Bearer",
-    expires_in: ACCESS_TOKEN_LIFETIME_SECONDS,
+    expires_in: Math.max(0, Math.floor((accessExpiresAt - Date.now()) / 1000)),
     scope: grantedScope(granted),
   });
 });
