@@ -72,6 +72,8 @@ export const authorizationServerMetadata = httpAction(async () => {
   });
 });
 
+const LOOPBACK_HOSTS = ["127.0.0.1", "[::1]", "localhost"];
+
 // HTTPS anywhere, or plain HTTP on loopback for desktop clients. Nothing that
 // could smuggle an authorization response parameter of its own.
 function validRedirectUri(value: string) {
@@ -80,9 +82,22 @@ function validRedirectUri(value: string) {
   if (url.username || url.password) return false;
   if (["code", "state", "error", "iss"].some((key) => url.searchParams.has(key))) return false;
   return (
-    url.protocol === "https:" ||
-    (url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname))
+    url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.includes(url.hostname))
   );
+}
+
+// Exact match, except that a loopback redirect may use any port: desktop
+// clients pick a free one each time they sign in (RFC 8252 section 7.3).
+function registeredRedirect(registered: string[], requested: string) {
+  if (registered.includes(requested)) return true;
+  if (!validRedirectUri(requested)) return false;
+  const wanted = new URL(requested);
+  if (wanted.protocol !== "http:" || !LOOPBACK_HOSTS.includes(wanted.hostname)) return false;
+  return registered.some((candidate) => {
+    const allowed = new URL(candidate);
+    allowed.port = wanted.port;
+    return allowed.href === wanted.href;
+  });
 }
 
 const registration = z.object({
@@ -168,8 +183,11 @@ export const authorize = httpAction(async (ctx, request) => {
   const client = await ctx.runQuery(internal.agentAuth.client, {
     id: params.get("client_id") ?? "",
   });
-  const redirectUri = params.get("redirect_uri") ?? "";
-  if (!client?.redirectUris.includes(redirectUri)) return oauthError("invalid_request");
+  if (!client) return oauthError("invalid_request");
+  // A client with a single registered redirect URI may leave it out.
+  const redirectUri =
+    params.get("redirect_uri") ?? (client.redirectUris.length === 1 ? client.redirectUris[0] : "");
+  if (!registeredRedirect(client.redirectUris, redirectUri)) return oauthError("invalid_request");
   const state = params.get("state") ?? "";
   if (state.length > 2048) return oauthError("invalid_request");
 
@@ -292,7 +310,7 @@ export const token = httpAction(async (ctx, request) => {
         accessHash: tokens.accessHash,
         oauth: {
           clientId: client._id,
-          redirectUri: params.get("redirect_uri") ?? "",
+          redirectUri: params.get("redirect_uri") ?? undefined,
           challenge: await pkceChallenge(verifier),
           refreshHash: tokens.refreshHash,
           accessExpiresAt: tokens.accessExpiresAt,

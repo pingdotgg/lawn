@@ -8,7 +8,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { httpAction, type ActionCtx } from "./_generated/server";
-import { commands, runAgentCommand, type Agent } from "./agentCommands";
+import { commands, runAgentCommand, type Agent, type AgentCommand } from "./agentCommands";
 import { authenticateAgent, noStore } from "./agentHttp";
 import { bearerChallenge } from "./agentOAuth";
 import {
@@ -22,7 +22,16 @@ import {
 // an OAuth bearer token (convex/agentOAuth.ts); the route is in convex/http.ts.
 
 const MAX_REQUEST_BODY_BYTES = 64 * 1024;
-const SECURITY_SCHEMES = [{ type: "oauth2", scopes: ["lawn:read", "lawn:write"] }];
+// Each tool asks only for the scope it needs, so a client that just reads
+// never has to request write access.
+const securitySchemes = (kind: AgentCommand["kind"]) => [
+  { type: "oauth2", scopes: [kind === "read" ? "lawn:read" : "lawn:write"] },
+];
+
+// Writes that only add something. Every other write replaces or removes what
+// was there, which is what MCP's destructive hint is about. It is wider than
+// lawn's own "destructive" kind, which marks permanent deletion.
+const ADDITIVE_TOOLS = new Set(["comment", "share", "mkdir"]);
 
 // Browser-based MCP clients send an Origin. Requests are authorized by bearer
 // token, not cookies, so this list only decides who gets CORS headers.
@@ -70,11 +79,11 @@ const tools = Object.entries(commands)
       inputSchema: inputSchema(command.input),
       annotations: {
         readOnlyHint: command.kind === "read",
-        destructiveHint: command.kind === "destructive",
+        destructiveHint: command.kind !== "read" && !ADDITIVE_TOOLS.has(name),
         openWorldHint: false,
       },
-      securitySchemes: SECURITY_SCHEMES,
-      _meta: { securitySchemes: SECURITY_SCHEMES },
+      securitySchemes: securitySchemes(command.kind),
+      _meta: { securitySchemes: securitySchemes(command.kind) },
     },
   }));
 
