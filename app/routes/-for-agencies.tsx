@@ -223,7 +223,7 @@ export default function ForAgencies() {
           </p>
           <Link
             to="/sign-up"
-            className="border-2 border-[#f0f0e8] bg-[#f0f0e8] px-12 py-6 text-2xl font-black tracking-wider text-[#1a1a1a] uppercase shadow-[8px_8px_0px_0px_rgba(0,0,0,0.3)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:border-[#f0f0e8] hover:bg-[#1a1a1a] hover:text-[#f0f0e8] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,0.3)]"
+            className="w-full border-2 border-[#f0f0e8] bg-[#f0f0e8] px-6 py-4 text-lg font-black tracking-wider text-[#1a1a1a] uppercase shadow-[8px_8px_0px_0px_rgba(0,0,0,0.3)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:border-[#f0f0e8] hover:bg-[#1a1a1a] hover:text-[#f0f0e8] hover:shadow-[4px_4px_0px_0px_rgba(0,0,0,0.3)] sm:w-auto sm:px-12 sm:py-6 sm:text-2xl"
           >
             START YOUR TEAM
           </Link>

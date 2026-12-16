@@ -1,6 +1,17 @@
 import { useAuth } from "@clerk/tanstack-react-start";
 import { useConvex, useConvexAuth, useQuery } from "convex/react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  memo,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 
@@ -20,8 +31,31 @@ import { videoPath, watchPath } from "@/lib/routes";
 import { useHeldWhileLoading } from "@/lib/useHeldWhileLoading";
 import { prewarmVideo } from "./-video.data";
 import { resolveDashboardAccess } from "@/lib/dashboardAccess";
-import { CommandPaletteProvider } from "@/lib/commandPalette";
-import { CommandPalette } from "./-commandPalette";
+import { CommandPaletteProvider, useCommandPalette } from "@/lib/commandPalette";
+
+const CommandPalette = lazy(() => import("./-commandPalette"));
+
+function DeferredCommandPalette(props: ComponentProps<typeof CommandPalette>) {
+  const open = useCommandPalette()?.open;
+  // Keep the file input mounted after close so Upload can receive the file picker result.
+  const [hasOpened, setHasOpened] = useState(false);
+  if (open && !hasOpened) setHasOpened(true);
+  if (!hasOpened) return null;
+
+  return (
+    <Suspense
+      fallback={
+        open && (
+          <p role="status" className="fixed top-16 right-4 bg-[#f0f0e8] px-3 py-2 text-sm">
+            Loading search…
+          </p>
+        )
+      }
+    >
+      <CommandPalette {...props} />
+    </Suspense>
+  );
+}
 
 const VIDEO_FILE_EXTENSIONS = /\.(mp4|mov|m4v|webm|avi|mkv)$/i;
 
@@ -499,7 +533,7 @@ export default function DashboardLayout() {
         >
           {dashboardContent}
           {access.kind === "dashboard" && (
-            <CommandPalette teamSlug={resolvedTeamSlug} teamRole={currentTeamRole} />
+            <DeferredCommandPalette teamSlug={resolvedTeamSlug} teamRole={currentTeamRole} />
           )}
         </DashboardUploadBoundary>
       </div>

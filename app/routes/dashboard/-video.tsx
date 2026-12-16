@@ -449,7 +449,7 @@ export default function VideoPage() {
   const shouldCanonicalize =
     !!context && !context.isCanonical && pathname !== context.canonicalPath;
   const prewarmTeamIntentHandlers = useRoutePrewarmIntent(() =>
-    prewarmTeam(convex, { teamSlug: resolvedTeamSlug }),
+    prewarmTeam(convex, { teamSlug: resolvedTeamSlug, teamId: context?.team._id }),
   );
   const prewarmProjectIntentHandlers = useRoutePrewarmIntent(() => {
     if (!resolvedProjectId) return;

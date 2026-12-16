@@ -7,7 +7,7 @@ export default function PricingPage() {
       {/* Hero */}
       <section className="border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-6 pt-24 pb-16 md:pt-32 md:pb-24">
         <div className="mx-auto max-w-5xl">
-          <h1 className="text-7xl leading-[0.85] font-black tracking-tighter uppercase md:text-9xl">
+          <h1 className="text-6xl leading-[0.85] font-black tracking-tighter uppercase sm:text-7xl md:text-9xl">
             PRICING.
           </h1>
           <p className="mt-8 max-w-2xl text-2xl font-bold md:text-3xl">
@@ -150,7 +150,7 @@ export default function PricingPage() {
           </p>
           <Link
             to="/sign-up"
-            className="border-2 border-[#f0f0e8] bg-[#f0f0e8] px-12 py-6 text-2xl font-black tracking-wider text-[#1a1a1a] uppercase shadow-[8px_8px_0px_0px_rgba(45,90,45,1)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:border-[#2d5a2d] hover:bg-[#2d5a2d] hover:text-[#f0f0e8] hover:shadow-[4px_4px_0px_0px_rgba(45,90,45,1)]"
+            className="w-full border-2 border-[#f0f0e8] bg-[#f0f0e8] px-6 py-4 text-lg font-black tracking-wider text-[#1a1a1a] uppercase shadow-[8px_8px_0px_0px_rgba(45,90,45,1)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:border-[#2d5a2d] hover:bg-[#2d5a2d] hover:text-[#f0f0e8] hover:shadow-[4px_4px_0px_0px_rgba(45,90,45,1)] sm:w-auto sm:px-12 sm:py-6 sm:text-2xl"
           >
             START FREE TRIAL
           </Link>

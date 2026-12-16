@@ -554,7 +554,7 @@ export default function ProjectPage({
   const shouldCanonicalize =
     !!context && !context.isCanonical && pathname !== context.canonicalPath;
   const prewarmTeamIntentHandlers = useRoutePrewarmIntent(() =>
-    prewarmTeam(convex, { teamSlug: resolvedTeamSlug }),
+    prewarmTeam(convex, { teamSlug: resolvedTeamSlug, teamId }),
   );
 
   useEffect(() => {
@@ -577,7 +577,6 @@ export default function ProjectPage({
     context === undefined ||
     project === undefined ||
     childFolders === undefined ||
-    breadcrumb === undefined ||
     shouldCanonicalize;
 
   const handleFilesSelected = useCallback(
@@ -762,10 +761,10 @@ export default function ProjectPage({
     [projectId, resolvedTeamSlug, showShareToast],
   );
 
-  const paletteCanCreateFolder = Boolean(project) && project?.role !== "viewer";
+  const canUpload = Boolean(project) && project?.role !== "viewer";
   const paletteCommands = useMemo<PaletteCommand[]>(
     () =>
-      paletteCanCreateFolder
+      canUpload
         ? [
             {
               id: "new-folder",
@@ -776,7 +775,7 @@ export default function ProjectPage({
             },
           ]
         : [],
-    [paletteCanCreateFolder],
+    [canUpload],
   );
   useRegisterPaletteCommands(paletteCommands);
 
@@ -789,7 +788,6 @@ export default function ProjectPage({
     );
   }
 
-  const canUpload = project?.role !== "viewer";
   const canDeleteVideo = project?.role === "owner" || project?.role === "admin";
   // Every bulk action needs at least member access; viewers get no selection UI.
   const canSelect = canUpload;
@@ -798,9 +796,9 @@ export default function ProjectPage({
   const hasChildFolders = (childFolders?.length ?? 0) > 0;
   const hasVideos = (videos?.length ?? 0) > 0;
   const showEmptyDropzone = !isLoadingData && !videosSortPending && !hasVideos && !hasChildFolders;
-  const breadcrumbSegments =
-    breadcrumb ??
-    (project ? [{ _id: activeProjectId, name: project.name }] : [{ _id: projectId, name: " " }]);
+  const breadcrumbSegments = breadcrumb ?? [
+    { _id: activeProjectId, name: project?.name ?? context?.project?.name ?? " " },
+  ];
 
   return (
     <div className="flex h-full flex-col">
@@ -872,13 +870,17 @@ export default function ProjectPage({
 
       {/* Content */}
       <div ref={presenceRootRef} className="relative flex-1 overflow-auto">
-        {videosSortPending && (
+        {(isLoadingData || videosSortPending) && (
           <div
             className="pointer-events-none sticky top-2 z-20 mr-3 ml-auto h-0 w-fit"
             role="status"
           >
             <span className="block bg-[#f0f0e8] px-2 py-1 text-xs font-bold text-[#888]">
-              Sorting videos…
+              {isLoadingData
+                ? "Loading project…"
+                : hasVideos
+                  ? "Sorting videos…"
+                  : "Loading videos…"}
             </span>
           </div>
         )}

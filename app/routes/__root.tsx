@@ -3,6 +3,8 @@ import type { ReactNode } from "react";
 
 import { NotFound } from "@/components/ui/NotFound";
 import appCss from "../app.css?url";
+import geistCss from "@fontsource-variable/geist/index.css?url";
+import geistMonoCss from "@fontsource-variable/geist-mono/index.css?url";
 import geistMonoLatin from "@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?url";
 
 export const Route = createRootRoute({
@@ -27,6 +29,8 @@ export const Route = createRootRoute({
         type: "font/woff2",
         crossOrigin: "anonymous",
       },
+      { rel: "stylesheet", href: geistCss },
+      { rel: "stylesheet", href: geistMonoCss },
       { rel: "stylesheet", href: appCss },
       { rel: "icon", type: "image/svg+xml", href: "/grass-logo.svg?v=4" },
       { rel: "icon", type: "image/x-icon", href: "/favicon.ico?v=4" },

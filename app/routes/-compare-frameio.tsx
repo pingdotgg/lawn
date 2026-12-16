@@ -95,12 +95,14 @@ export default function CompareFrameio() {
 
           <div className="border-2 border-[var(--border)] bg-[var(--background)] shadow-[8px_8px_0px_0px_var(--shadow-color)]">
             {/* Header row */}
-            <div className="grid grid-cols-3 border-b-2 border-[var(--border)] bg-[var(--surface-strong)] text-[var(--foreground-inverse)]">
-              <div className="p-4 text-sm font-black tracking-wider uppercase md:p-6">Feature</div>
-              <div className="border-l-2 border-[var(--border)] p-4 text-sm font-black tracking-wider uppercase md:p-6">
+            <div className="grid grid-cols-2 border-b-2 border-[var(--border)] bg-[var(--surface-strong)] text-[var(--foreground-inverse)] sm:grid-cols-3">
+              <div className="hidden p-4 text-sm font-black tracking-wider uppercase sm:block md:p-6">
+                Feature
+              </div>
+              <div className="border-[var(--border)] p-2 text-sm font-black tracking-wider uppercase sm:border-l-2 sm:p-4 md:p-6">
                 Frame.io
               </div>
-              <div className="border-l-2 border-[var(--border)] p-4 text-sm font-black tracking-wider text-[var(--accent-light)] uppercase md:p-6">
+              <div className="border-l-2 border-[var(--border)] p-2 text-sm font-black tracking-wider text-[var(--accent-light)] uppercase sm:p-4 md:p-6">
                 lawn
               </div>
             </div>
@@ -109,18 +111,18 @@ export default function CompareFrameio() {
             {comparisonRows.map((row, i) => (
               <div
                 key={row.feature}
-                className={`grid grid-cols-3 ${i < comparisonRows.length - 1 ? "border-b-2 border-[var(--border)]" : ""}`}
+                className={`grid grid-cols-2 text-sm wrap-anywhere sm:grid-cols-3 sm:text-base ${i < comparisonRows.length - 1 ? "border-b-2 border-[var(--border)]" : ""}`}
               >
-                <div className="flex flex-col justify-center p-4 md:p-6">
+                <div className="col-span-2 flex flex-col justify-center border-b-2 border-[var(--border)] bg-[var(--surface-alt)] p-2 sm:col-span-1 sm:border-b-0 sm:bg-transparent sm:p-4 md:p-6">
                   <span className="text-lg font-black tracking-tight uppercase">{row.feature}</span>
                   <span className="mt-1 hidden text-xs text-[var(--foreground-muted)] md:block">
                     {row.note}
                   </span>
                 </div>
-                <div className="flex items-center border-l-2 border-[var(--border)] p-4 font-medium text-[var(--foreground-muted)] md:p-6">
+                <div className="flex items-center border-[var(--border)] p-2 font-medium text-[var(--foreground-muted)] sm:border-l-2 sm:p-4 md:p-6">
                   {row.frameio}
                 </div>
-                <div className="flex items-center border-l-2 border-[var(--border)] p-4 font-bold text-[var(--accent)] md:p-6">
+                <div className="flex items-center border-l-2 border-[var(--border)] p-2 font-bold text-[var(--accent)] sm:p-4 md:p-6">
                   {row.lawn}
                 </div>
               </div>
@@ -333,7 +335,7 @@ export default function CompareFrameio() {
           </p>
           <Link
             to="/sign-up"
-            className="border-2 border-[var(--border)] bg-[var(--surface-strong)] px-12 py-6 text-2xl font-black tracking-wider text-[var(--foreground-inverse)] uppercase shadow-[12px_12px_0px_0px_var(--shadow-accent)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:shadow-[8px_8px_0px_0px_var(--shadow-accent)]"
+            className="w-full border-2 border-[var(--border)] bg-[var(--surface-strong)] px-6 py-4 text-lg font-black tracking-wider text-[var(--foreground-inverse)] uppercase shadow-[12px_12px_0px_0px_var(--shadow-accent)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:shadow-[8px_8px_0px_0px_var(--shadow-accent)] sm:w-auto sm:px-12 sm:py-6 sm:text-2xl"
           >
             TRY LAWN FREE
           </Link>
