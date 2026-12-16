@@ -132,9 +132,11 @@ export const refresh = internalMutation({
     accessHash: v.string(),
     refreshHash: v.string(),
     accessExpiresAt: v.number(),
+    // True when the client asked this refresh for write scope.
+    wantsWrite: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    const { clientId, previous, ...tokens } = args;
+    const { clientId, previous, wantsWrite, ...tokens } = args;
     const connection = await ctx.db
       .query("agentConnections")
       .withIndex("by_refresh_hash", (q) => q.eq("refreshHash", previous))
@@ -149,18 +151,27 @@ export const refresh = internalMutation({
         .unique();
       const current = spent ? await ctx.db.get(spent.connectionId) : null;
       if (current?.clientId === clientId) await ctx.db.delete(current._id);
-      return null;
+      return { status: "invalid_grant" as const };
     }
 
-    if (connection.clientId !== clientId || connection.expiresAt <= Date.now()) return null;
+    if (connection.clientId !== clientId || connection.expiresAt <= Date.now()) {
+      return { status: "invalid_grant" as const };
+    }
+    // A refresh can never widen what the person approved. Refused before the
+    // old token is spent, so the client can retry without the extra scope.
+    if (wantsWrite && connection.access !== "full") {
+      return { status: "invalid_scope" as const };
+    }
 
     await ctx.db.insert("agentSpentRefresh", {
       hash: previous,
       connectionId: connection._id,
       expiresAt: connection.expiresAt,
     });
-    await ctx.db.patch(connection._id, tokens);
-    return { access: connection.access };
+    // An access token never outlives its connection.
+    const accessExpiresAt = Math.min(tokens.accessExpiresAt, connection.expiresAt);
+    await ctx.db.patch(connection._id, { ...tokens, accessExpiresAt });
+    return { status: "rotated" as const, access: connection.access, accessExpiresAt };
   },
 });
 

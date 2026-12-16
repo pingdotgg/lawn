@@ -20,8 +20,9 @@ const PROGRESS_INTERVAL_MS = 5000;
 
 // Quoted for a POSIX shell, so a path with spaces or quotes pastes back as one argument.
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
+// Options first, then "--", so a file named "-draft.mp4" is still read as a file.
 const resumeCommand = (path: string, video: string) =>
-  `lawn upload ${shellQuote(path)} --resume ${video}`;
+  `lawn upload --resume ${video} -- ${shellQuote(path)}`;
 
 type UploadTarget = { folder: string } | { newVersionOf: string } | { resume: string };
 type Part = { partNumber: number; etag: string };
