@@ -1743,3 +1743,44 @@ test("version stack operations enforce the explicit stack limit", async () => {
     `at most ${MAX_VIDEO_STACK_SIZE} versions`,
   );
 });
+
+test("a new version keeps the stack's public version browsing setting", async () => {
+  const t = convexTest(schema, modules);
+  const videoId = await t.run(async (ctx) => {
+    const teamId = await ctx.db.insert("teams", {
+      name: "Garden",
+      slug: "garden",
+      ownerClerkId: "user_1",
+      plan: "basic",
+    });
+    const projectId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
+    return await ctx.db.insert("videos", {
+      projectId,
+      uploadedByClerkId: "user_1",
+      uploaderName: "Owner",
+      title: "First cut",
+      visibility: "public",
+      // The team turned version browsing off for this video.
+      allowPublicVersionBrowsing: false,
+      publicId: "public-v1",
+      status: "ready",
+      workflowStatus: "done",
+    });
+  });
+
+  const { videoId: v2 } = await t.run((ctx) =>
+    createVersionRecord(ctx, {
+      sourceVideoId: videoId,
+      uploadedByClerkId: "user_1",
+      uploaderName: "Owner",
+      publicId: "public-v2",
+    }),
+  );
+  await t.run((ctx) => ctx.db.patch(v2, { status: "ready" }));
+
+  expect(await t.run((ctx) => ctx.db.get(v2))).toMatchObject({
+    allowPublicVersionBrowsing: false,
+  });
+  // So the new cut's public link still offers no other versions to browse.
+  expect(await t.query(api.videos.listPublicVersions, { publicId: "public-v2" })).toEqual([]);
+});

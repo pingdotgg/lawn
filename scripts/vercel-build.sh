@@ -23,7 +23,7 @@ else
 fi
 # Only Vercel's own checkout is stamped. Running this script by hand must not
 # leave a developer's working tree marked as a preview.
-if [ -n "${VERCEL:-}" ]; then
+if [ -n "${VERCEL:-}" ] || [ -n "${VERCEL_ENV:-}" ]; then
   cat > convex/deploymentStamp.ts <<STAMP
 // Written by scripts/vercel-build.sh for this build.
 export const deploymentStamp: { environment: string; siteUrl: string } = {

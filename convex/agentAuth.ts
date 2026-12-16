@@ -257,6 +257,30 @@ export const revokeConnection = internalMutation({
   },
 });
 
+/**
+ * Cuts off every agent a person has connected, and any approval still waiting
+ * to be redeemed. Connections do not follow account suspension in Clerk, so
+ * this is the switch to use when an account is disabled or compromised:
+ *   bunx convex run agentAuth:revokeUser '{"userId":"user_..."}'
+ */
+export const revokeUser = internalMutation({
+  args: { userId: v.string() },
+  handler: async (ctx, args) => {
+    const connections = await ctx.db
+      .query("agentConnections")
+      .withIndex("by_user_id_and_expires_at", (q) => q.eq("userId", args.userId))
+      .take(MAX_CONNECTIONS_PER_PERSON);
+    for (const connection of connections) await ctx.db.delete(connection._id);
+
+    // Approved grants are few and short-lived, so a bounded scan is enough.
+    const grants = await ctx.db.query("agentGrants").withIndex("by_expires_at").take(1000);
+    const approved = grants.filter((grant) => grant.user?.userId === args.userId);
+    for (const grant of approved) await ctx.db.delete(grant._id);
+
+    return { connections: connections.length, grants: approved.length };
+  },
+});
+
 export const expire = internalMutation({
   args: {},
   handler: async (ctx) => {
