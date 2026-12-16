@@ -69,11 +69,28 @@ export async function readJson(request: Request): Promise<unknown> {
   }
 }
 
+// Convex puts no cap on a request body, and an HTTP action has 64 MiB of
+// memory. So the body is read as a stream and dropped as soon as it passes the
+// limit, whether or not the caller declared its length.
 export async function readText(request: Request) {
-  const declared = Number(request.headers.get("content-length") ?? 0);
-  if (declared > MAX_BODY_BYTES) return null;
-  const text = await request.text();
-  return text.length > MAX_BODY_BYTES ? null : text;
+  if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return null;
+  if (!request.body) return "";
+
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > MAX_BODY_BYTES) {
+      await reader.cancel();
+      return null;
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 /**
