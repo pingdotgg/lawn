@@ -55,6 +55,8 @@ export const agentAuthTables = {
   })
     .index("by_approval_hash", ["approvalHash"])
     .index("by_exchange_hash", ["exchangeHash"])
+    // Finds what a person approved, so it can all be withdrawn at once.
+    .index("by_user_id", ["user.userId"])
     .index("by_expires_at", ["expiresAt"]),
 
   // A live CLI login or MCP connection. Belongs to a person, not a team.
