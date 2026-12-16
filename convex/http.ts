@@ -4,6 +4,8 @@ import { httpAction } from "./_generated/server";
 import type Stripe from "stripe";
 import { components, internal } from "./_generated/api";
 import * as agentHttp from "./agentHttp";
+import { mcp } from "./agentMcp";
+import * as agentOAuth from "./agentOAuth";
 
 const http = httpRouter();
 
@@ -98,5 +100,36 @@ http.route({
 http.route({ path: "/api/agents/v1/login", method: "POST", handler: agentHttp.login });
 http.route({ path: "/api/agents/v1/poll", method: "POST", handler: agentHttp.poll });
 http.route({ pathPrefix: "/api/agents/v1/", method: "POST", handler: agentHttp.command });
+
+// Agents: the hosted MCP server and its OAuth endpoints.
+for (const method of ["POST", "GET", "DELETE", "OPTIONS"] as const) {
+  http.route({ path: "/mcp", method, handler: mcp });
+}
+for (const path of [
+  "/.well-known/oauth-protected-resource",
+  "/.well-known/oauth-protected-resource/mcp",
+]) {
+  http.route({ path, method: "GET", handler: agentOAuth.protectedResourceMetadata });
+  http.route({ path, method: "OPTIONS", handler: agentOAuth.preflight });
+}
+http.route({
+  path: "/.well-known/oauth-authorization-server",
+  method: "GET",
+  handler: agentOAuth.authorizationServerMetadata,
+});
+http.route({
+  path: "/.well-known/oauth-authorization-server",
+  method: "OPTIONS",
+  handler: agentOAuth.preflight,
+});
+http.route({ path: "/oauth/authorize", method: "GET", handler: agentOAuth.authorize });
+for (const [path, handler] of [
+  ["/oauth/register", agentOAuth.register],
+  ["/oauth/token", agentOAuth.token],
+  ["/oauth/revoke", agentOAuth.revoke],
+] as const) {
+  http.route({ path, method: "POST", handler });
+  http.route({ path, method: "OPTIONS", handler: agentOAuth.preflight });
+}
 
 export default http;
