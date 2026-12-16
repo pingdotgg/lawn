@@ -283,7 +283,7 @@ afterEach(() => {
 });
 
 // The OAuth flow the hosted MCP server uses, at the storage layer.
-async function connectOAuth(t: Seeded["t"]) {
+async function connectOAuth(t: Seeded["t"], access: "full" | "read" = "full") {
   // Convex provides this in a real deployment. It is the issuer agents see.
   vi.stubEnv("CONVEX_SITE_URL", "https://lawn-test.convex.site");
   const redirectUri = "http://127.0.0.1:9999/callback";
@@ -301,7 +301,7 @@ async function connectOAuth(t: Seeded["t"]) {
   });
   const answer = await t.withIdentity(OWNER).mutation(api.agentAuth.answerApproval, {
     code,
-    decision: { allow: true, access: "full" },
+    decision: { allow: true, access },
   });
   if (!answer?.redirect) throw new Error("Expected an OAuth redirect.");
   const callback = new URL(answer.redirect);
@@ -380,7 +380,7 @@ test("refresh tokens rotate, and reusing a spent one retires the connection", as
       previous: first.refreshHash,
       ...second,
     }),
-  ).toEqual({ access: "full" });
+  ).toEqual({ status: "rotated", access: "full", accessExpiresAt: second.accessExpiresAt });
 
   // The old access token died with the rotation; the new one works.
   expect(
@@ -397,7 +397,7 @@ test("refresh tokens rotate, and reusing a spent one retires the connection", as
       previous: first.refreshHash,
       ...(await hashes()),
     }),
-  ).toBeNull();
+  ).toEqual({ status: "invalid_grant" });
   expect(
     await t.mutation(internal.agentAuth.authenticate, { accessHash: second.accessHash }),
   ).toBeNull();
@@ -452,4 +452,54 @@ test("a person never holds more connections than the Account page can show", asy
   expect(
     await t.mutation(internal.agentAuth.authenticate, { accessHash: first.accessHash }),
   ).toBeNull();
+});
+
+test("a refresh cannot widen a read-only grant, and never outlives its connection", async () => {
+  const { t } = await seed();
+  const { clientId, redirectUri, challenge, callback } = await connectOAuth(t, "read");
+  const first = {
+    accessHash: await hashSecret(generateSecret()),
+    refreshHash: await hashSecret(generateSecret()),
+    accessExpiresAt: Date.now() + 3_600_000,
+  };
+  await t.mutation(internal.agentAuth.exchange, {
+    exchangeHash: await hashSecret(callback.searchParams.get("code") ?? ""),
+    accessHash: first.accessHash,
+    oauth: {
+      clientId,
+      redirectUri,
+      challenge,
+      refreshHash: first.refreshHash,
+      accessExpiresAt: first.accessExpiresAt,
+    },
+  });
+  const next = async () => ({
+    accessHash: await hashSecret(generateSecret()),
+    refreshHash: await hashSecret(generateSecret()),
+    accessExpiresAt: Date.now() + 3_600_000,
+  });
+
+  // Asking for write is refused, and the refresh token is not spent by it.
+  expect(
+    await t.mutation(internal.agentAuth.refresh, {
+      clientId,
+      previous: first.refreshHash,
+      wantsWrite: true,
+      ...(await next()),
+    }),
+  ).toEqual({ status: "invalid_scope" });
+
+  // With ten minutes left on the connection, the new token gets ten minutes.
+  const connectionExpiresAt = Date.now() + 600_000;
+  await t.run(async (ctx) => {
+    const [connection] = await ctx.db.query("agentConnections").collect();
+    await ctx.db.patch(connection._id, { expiresAt: connectionExpiresAt });
+  });
+  expect(
+    await t.mutation(internal.agentAuth.refresh, {
+      clientId,
+      previous: first.refreshHash,
+      ...(await next()),
+    }),
+  ).toEqual({ status: "rotated", access: "read", accessExpiresAt: connectionExpiresAt });
 });
