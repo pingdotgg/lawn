@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 
-import { copyTextToClipboard } from "./clipboard";
+import { copyTextToClipboard, formatLinkWithTitle } from "./clipboard";
 
 const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, "navigator");
 const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
@@ -124,4 +124,11 @@ test("reports failure when the fallback cannot be mounted", async () => {
   });
 
   assert.equal(await copyTextToClipboard("uncopyable"), false);
+});
+
+test("formats the title above the link, falling back to the bare link", () => {
+  const url = "https://lawn.video/watch/one";
+  assert.equal(formatLinkWithTitle("  Final cut v3 ", url), `Final cut v3\n${url}`);
+  assert.equal(formatLinkWithTitle("   ", url), url);
+  assert.equal(formatLinkWithTitle(undefined, url), url);
 });

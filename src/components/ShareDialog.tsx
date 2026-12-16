@@ -15,7 +15,17 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
-import { Copy, Check, Plus, Trash2, Eye, Lock, ExternalLink, Globe } from "lucide-react";
+import {
+  Copy,
+  Check,
+  ClipboardType,
+  Plus,
+  Trash2,
+  Eye,
+  Lock,
+  ExternalLink,
+  Globe,
+} from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -23,7 +33,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn, formatRelativeTime } from "@/lib/utils";
-import { copyTextToClipboard } from "@/lib/clipboard";
+import { copyTextToClipboard, formatLinkWithTitle } from "@/lib/clipboard";
 import { watchPath } from "@/lib/routes";
 import { createRequestEpoch } from "@/lib/requestEpoch";
 
@@ -193,7 +203,7 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
     }
   };
 
-  const copyLink = async (id: string, path: string) => {
+  const copyLink = async (id: string, path: string, withTitle: boolean) => {
     const requestId = copySequenceRef.current + 1;
     copySequenceRef.current = requestId;
     if (copyTimeoutRef.current !== null) {
@@ -204,7 +214,9 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
     setCopyStatus(null);
     setCopyFailureUrl(null);
     const url = `${window.location.origin}${path}`;
-    const copied = await copyTextToClipboard(url);
+    const copied = await copyTextToClipboard(
+      withTitle ? formatLinkWithTitle(video?.title, url) : url,
+    );
     if (requestId !== copySequenceRef.current || activeVideoIdRef.current !== videoId || !open) {
       return;
     }
@@ -218,7 +230,10 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
     }
 
     setCopiedId(id);
-    setCopyStatus({ tone: "success", message: "Link copied to clipboard." });
+    setCopyStatus({
+      tone: "success",
+      message: withTitle ? "Link copied with title." : "Link copied to clipboard.",
+    });
     copyTimeoutRef.current = window.setTimeout(() => {
       if (copySequenceRef.current === requestId) {
         setCopiedId((current) => (current === id ? null : current));
@@ -227,13 +242,13 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
     }, 2000);
   };
 
-  const handleCopyLink = async (token: string) => {
-    await copyLink(token, `/share/${token}`);
+  const handleCopyLink = async (token: string, withTitle = false) => {
+    await copyLink(withTitle ? `${token}:title` : token, `/share/${token}`, withTitle);
   };
 
-  const handleCopyPublicLink = async () => {
+  const handleCopyPublicLink = async (withTitle = false) => {
     if (!video?.publicId) return;
-    await copyLink("public", watchPath(video.publicId));
+    await copyLink(withTitle ? "public:title" : "public", watchPath(video.publicId), withTitle);
   };
 
   const handleDeleteLink = async (linkId: Id<"shareLinks">) => {
@@ -350,6 +365,19 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
                     <Check className="h-4 w-4" />
                   ) : (
                     <Copy className="h-4 w-4" />
+                  )}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => void handleCopyPublicLink(true)}
+                  aria-label="Copy public URL with title"
+                  title="Copy with title"
+                >
+                  {copiedId === "public:title" ? (
+                    <Check className="h-4 w-4" />
+                  ) : (
+                    <ClipboardType className="h-4 w-4" />
                   )}
                 </Button>
                 <Button
@@ -510,6 +538,19 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
                         <Check className="h-4 w-4 text-[#2d5a2d]" />
                       ) : (
                         <Copy className="h-4 w-4" />
+                      )}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => void handleCopyLink(link.token, true)}
+                      aria-label="Copy restricted link with title"
+                      title="Copy with title"
+                    >
+                      {copiedId === `${link.token}:title` ? (
+                        <Check className="h-4 w-4 text-[#2d5a2d]" />
+                      ) : (
+                        <ClipboardType className="h-4 w-4" />
                       )}
                     </Button>
                     <Button
