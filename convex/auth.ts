@@ -1,63 +1,77 @@
+import type { Auth, UserIdentity } from "convex/server";
 import { ConvexError } from "convex/values";
-import { QueryCtx, MutationCtx, ActionCtx } from "./_generated/server";
-import { Id } from "./_generated/dataModel";
+import { QueryCtx, MutationCtx } from "./_generated/server";
+import { Doc, Id } from "./_generated/dataModel";
 
-type ClerkIdentity = NonNullable<Awaited<ReturnType<QueryCtx["auth"]["getUserIdentity"]>>>;
+/**
+ * Who a request acts as. Entry points authenticate once and produce this; every
+ * access check below takes it explicitly and never reads `ctx.auth` itself.
+ *
+ * - Browser sessions: built from the Clerk identity by the `query`, `mutation`
+ *   and `action` builders in convex/functions.ts.
+ * - CLI logins and MCP connections: built from the stored connection by the
+ *   `agent*` builders. `agent` says which connection acts for the person and
+ *   what it may do.
+ */
+export type Actor = {
+  /** Clerk user id. */
+  userId: string;
+  name: string;
+  email: string;
+  avatarUrl?: string;
+  agent?: {
+    connectionId: Id<"agentConnections">;
+    access: AgentAccess;
+  };
+};
 
-function hasString(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0;
+export type AgentAccess = Doc<"agentConnections">["access"];
+
+function optionalString(identity: UserIdentity, key: string): string | undefined {
+  const value = identity[key];
+  return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
-function getOptionalString(identity: ClerkIdentity, key: string): string | undefined {
-  const value = (identity as Record<string, unknown>)[key];
-  return hasString(value) ? value : undefined;
-}
-
-export function identityName(identity: ClerkIdentity): string {
-  const name = getOptionalString(identity, "name");
+function identityName(identity: UserIdentity): string {
+  const name = optionalString(identity, "name");
   if (name) return name;
 
-  const firstName = getOptionalString(identity, "firstName");
-  const lastName = getOptionalString(identity, "lastName");
+  const firstName = optionalString(identity, "firstName");
+  const lastName = optionalString(identity, "lastName");
   if (firstName && lastName) return `${firstName} ${lastName}`;
 
-  const email = getOptionalString(identity, "email");
-  if (email) return email;
-
-  return "Unknown";
+  return optionalString(identity, "email") ?? "Unknown";
 }
 
-export function identityEmail(identity: ClerkIdentity): string {
-  return getOptionalString(identity, "email") ?? "";
-}
-
-export function identityAvatarUrl(identity: ClerkIdentity): string | undefined {
-  return getOptionalString(identity, "pictureUrl");
-}
-
-export async function getUser(ctx: QueryCtx | MutationCtx) {
+/** The signed-in person behind a browser session, or null when signed out. */
+export async function sessionActor(ctx: { auth: Auth }): Promise<Actor | null> {
   const identity = await ctx.auth.getUserIdentity();
-  if (!identity) {
-    return null;
-  }
+  if (!identity) return null;
 
-  return identity;
+  return {
+    userId: identity.subject,
+    name: identityName(identity),
+    email: optionalString(identity, "email") ?? "",
+    avatarUrl: optionalString(identity, "pictureUrl"),
+  };
 }
 
-export async function requireUser(ctx: QueryCtx | MutationCtx) {
-  const user = await getUser(ctx);
-  if (!user) {
+/** The person a live agent connection acts as. */
+export function agentActor(connection: Doc<"agentConnections">): Actor {
+  return {
+    userId: connection.userId,
+    name: connection.userName,
+    email: connection.userEmail,
+    avatarUrl: connection.userAvatarUrl,
+    agent: { connectionId: connection._id, access: connection.access },
+  };
+}
+
+export function requireActor(actor: Actor | null): Actor {
+  if (!actor) {
     throw new Error("Not authenticated");
   }
-  return user;
-}
-
-export async function getIdentity(ctx: ActionCtx) {
-  const identity = await ctx.auth.getUserIdentity();
-  if (!identity) {
-    throw new Error("Not authenticated");
-  }
-  return identity;
+  return actor;
 }
 
 const ROLE_HIERARCHY = {
@@ -69,16 +83,15 @@ const ROLE_HIERARCHY = {
 
 type Role = keyof typeof ROLE_HIERARCHY;
 
-export async function requireTeamAccess(
+async function requireMembership(
   ctx: QueryCtx | MutationCtx,
+  actor: Actor,
   teamId: Id<"teams">,
   requiredRole?: Role,
 ) {
-  const user = await requireUser(ctx);
-
   const membership = await ctx.db
     .query("teamMembers")
-    .withIndex("by_team_and_user", (q) => q.eq("teamId", teamId).eq("userClerkId", user.subject))
+    .withIndex("by_team_and_user", (q) => q.eq("teamId", teamId).eq("userClerkId", actor.userId))
     .unique();
 
   if (!membership) {
@@ -89,45 +102,44 @@ export async function requireTeamAccess(
     throw new ConvexError(`Requires ${requiredRole} role or higher`);
   }
 
-  return { user, membership };
+  return membership;
+}
+
+export async function requireTeamAccess(
+  ctx: QueryCtx | MutationCtx,
+  maybeActor: Actor | null,
+  teamId: Id<"teams">,
+  requiredRole?: Role,
+) {
+  const actor = requireActor(maybeActor);
+  const membership = await requireMembership(ctx, actor, teamId, requiredRole);
+  return { actor, membership };
 }
 
 export async function requireProjectAccess(
   ctx: QueryCtx | MutationCtx,
+  maybeActor: Actor | null,
   projectId: Id<"projects">,
   requiredRole?: Role,
 ) {
-  const user = await requireUser(ctx);
+  const actor = requireActor(maybeActor);
 
   const project = await ctx.db.get(projectId);
   if (!project) {
     throw new ConvexError("Project not found");
   }
 
-  const membership = await ctx.db
-    .query("teamMembers")
-    .withIndex("by_team_and_user", (q) =>
-      q.eq("teamId", project.teamId).eq("userClerkId", user.subject),
-    )
-    .unique();
-
-  if (!membership) {
-    throw new ConvexError("Not a team member");
-  }
-
-  if (requiredRole && ROLE_HIERARCHY[membership.role] < ROLE_HIERARCHY[requiredRole]) {
-    throw new ConvexError(`Requires ${requiredRole} role or higher`);
-  }
-
-  return { user, membership, project };
+  const membership = await requireMembership(ctx, actor, project.teamId, requiredRole);
+  return { actor, membership, project };
 }
 
 export async function requireVideoAccess(
   ctx: QueryCtx | MutationCtx,
+  maybeActor: Actor | null,
   videoId: Id<"videos">,
   requiredRole?: Role,
 ) {
-  const user = await requireUser(ctx);
+  const actor = requireActor(maybeActor);
 
   const video = await ctx.db.get(videoId);
   if (!video) {
@@ -139,20 +151,6 @@ export async function requireVideoAccess(
     throw new Error("Project not found");
   }
 
-  const membership = await ctx.db
-    .query("teamMembers")
-    .withIndex("by_team_and_user", (q) =>
-      q.eq("teamId", project.teamId).eq("userClerkId", user.subject),
-    )
-    .unique();
-
-  if (!membership) {
-    throw new ConvexError("Not a team member");
-  }
-
-  if (requiredRole && ROLE_HIERARCHY[membership.role] < ROLE_HIERARCHY[requiredRole]) {
-    throw new ConvexError(`Requires ${requiredRole} role or higher`);
-  }
-
-  return { user, membership, project, video };
+  const membership = await requireMembership(ctx, actor, project.teamId, requiredRole);
+  return { actor, membership, project, video };
 }

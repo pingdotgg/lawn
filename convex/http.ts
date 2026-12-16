@@ -3,6 +3,7 @@ import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import type Stripe from "stripe";
 import { components, internal } from "./_generated/api";
+import * as agentHttp from "./agentHttp";
 
 const http = httpRouter();
 
@@ -92,5 +93,10 @@ http.route({
     return new Response("OK", { status: 200 });
   }),
 });
+
+// Agents: the lawn CLI. See docs/agents.md.
+http.route({ path: "/api/agents/v1/login", method: "POST", handler: agentHttp.login });
+http.route({ path: "/api/agents/v1/poll", method: "POST", handler: agentHttp.poll });
+http.route({ pathPrefix: "/api/agents/v1/", method: "POST", handler: agentHttp.command });
 
 export default http;

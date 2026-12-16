@@ -1,6 +1,5 @@
 import { v } from "convex/values";
-import { query } from "./_generated/server";
-import { getUser } from "./auth";
+import { query } from "./functions";
 import { Doc } from "./_generated/dataModel";
 
 function buildCanonicalPath(input: { teamSlug: string; projectId?: string; videoId?: string }) {
@@ -22,8 +21,8 @@ export const resolveContext = query({
     videoId: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const user = await getUser(ctx);
-    if (!user) return null;
+    const actor = ctx.actor;
+    if (!actor) return null;
 
     const projectId = args.projectId ? ctx.db.normalizeId("projects", args.projectId) : undefined;
     const videoId = args.videoId ? ctx.db.normalizeId("videos", args.videoId) : undefined;
@@ -64,7 +63,7 @@ export const resolveContext = query({
     const membership = await ctx.db
       .query("teamMembers")
       .withIndex("by_team_and_user", (q) =>
-        q.eq("teamId", team._id).eq("userClerkId", user.subject),
+        q.eq("teamId", team._id).eq("userClerkId", actor.userId),
       )
       .unique();
 

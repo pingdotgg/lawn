@@ -81,6 +81,16 @@ sed 's/^/[convex] /' "$convex_log"            # replay startup output
 tail -n 0 -f "$convex_log" | sed 's/^/[convex] /' &
 tail_pid=$!
 
+# Agents (CLI logins, MCP) need to know where the web app lives so they can
+# build approval links. Override SITE_URL when the browser reaches this machine
+# by another name.
+# CONVEX_DEPLOYMENT is dropped (not blanked) so a cloud "dev:" value exported in
+# the shell cannot receive this. The command then reads the local deployment
+# that `convex dev` just wrote into .env.local.
+env -u CONVEX_DEPLOYMENT CONVEX_AGENT_MODE=anonymous \
+  bunx convex env set SITE_URL "${SITE_URL:-http://localhost:$web_port}" \
+  >/dev/null 2>&1 || echo "[dev] could not set SITE_URL; agent logins will be unavailable." >&2
+
 echo "[dev] Convex ready. Starting Vite on :$web_port"
 bunx vite dev --port "$web_port" &
 vite_pid=$!

@@ -1,9 +1,9 @@
 import { Presence } from "@convex-dev/presence";
 import { ConvexError, v } from "convex/values";
 import { components } from "./_generated/api";
-import { query, MutationCtx } from "./_generated/server";
-import { mutation } from "./functions";
-import { identityAvatarUrl, identityName, requireProjectAccess, requireVideoAccess } from "./auth";
+import { MutationCtx } from "./_generated/server";
+import { mutation, query } from "./functions";
+import { requireProjectAccess, requireVideoAccess } from "./auth";
 import { findShareLinkByToken } from "./shareAccess";
 
 const presence = new Presence(components.presence);
@@ -55,12 +55,12 @@ export const heartbeat = mutation({
     sessionToken: v.string(),
   }),
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
+    const { actor } = ctx;
 
     let hasVideoAccess = false;
-    if (identity) {
+    if (actor) {
       try {
-        await requireVideoAccess(ctx, args.videoId, "viewer");
+        await requireVideoAccess(ctx, ctx.actor, args.videoId, "viewer");
         hasVideoAccess = true;
       } catch {
         hasVideoAccess = false;
@@ -88,12 +88,12 @@ export const heartbeat = mutation({
       avatarUrl?: string;
     };
 
-    if (identity) {
-      userId = `clerk:${identity.subject}`;
+    if (actor) {
+      userId = `clerk:${actor.userId}`;
       data = {
         kind: "member",
-        displayName: identityName(identity),
-        avatarUrl: identityAvatarUrl(identity),
+        displayName: actor.name,
+        avatarUrl: actor.avatarUrl,
       };
     } else {
       const clientId = args.clientId.trim();
@@ -210,7 +210,7 @@ export const listProjectOnlineCounts = query({
     counts: v.record(v.string(), v.number()),
   }),
   handler: async (ctx, args) => {
-    await requireProjectAccess(ctx, args.projectId, "viewer");
+    await requireProjectAccess(ctx, ctx.actor, args.projectId, "viewer");
 
     const requestedVideoIds = args.videoIds ?? [];
     if (requestedVideoIds.length > MAX_PROJECT_PRESENCE_VIDEOS) {

@@ -10,11 +10,13 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AccountRouteImport } from './routes/account'
 import { Route as DashboardRouteRouteImport } from './routes/dashboard/route'
 import { Route as MonoRouteImport } from './routes/mono'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as AgentsAuthorizeRouteImport } from './routes/agents.authorize'
 import { Route as CompareFrameioRouteImport } from './routes/compare.frameio'
 import { Route as CompareWipsterRouteImport } from './routes/compare.wipster'
 import { Route as DashboardIndexRouteImport } from './routes/dashboard/index'
@@ -35,6 +37,11 @@ import { Route as DashboardTeamSlugProjectIdVideoIdRouteImport } from './routes/
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AccountRoute = AccountRouteImport.update({
+  id: '/account',
+  path: '/account',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DashboardRouteRoute = DashboardRouteRouteImport.update({
@@ -60,6 +67,11 @@ const SignInRoute = SignInRouteImport.update({
 const SignUpRoute = SignUpRouteImport.update({
   id: '/sign-up',
   path: '/sign-up',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AgentsAuthorizeRoute = AgentsAuthorizeRouteImport.update({
+  id: '/agents/authorize',
+  path: '/agents/authorize',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CompareFrameioRoute = CompareFrameioRouteImport.update({
@@ -150,10 +162,12 @@ const DashboardTeamSlugProjectIdVideoIdRoute =
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRouteRouteWithChildren
+  '/account': typeof AccountRoute
   '/mono': typeof MonoRoute
   '/pricing': typeof PricingRoute
   '/sign-in': typeof SignInRouteWithChildren
   '/sign-up': typeof SignUpRouteWithChildren
+  '/agents/authorize': typeof AgentsAuthorizeRoute
   '/compare/frameio': typeof CompareFrameioRoute
   '/compare/wipster': typeof CompareWipsterRoute
   '/dashboard/$teamSlug': typeof DashboardTeamSlugRouteWithChildren
@@ -173,10 +187,12 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/account': typeof AccountRoute
   '/mono': typeof MonoRoute
   '/pricing': typeof PricingRoute
   '/sign-in': typeof SignInRouteWithChildren
   '/sign-up': typeof SignUpRouteWithChildren
+  '/agents/authorize': typeof AgentsAuthorizeRoute
   '/compare/frameio': typeof CompareFrameioRoute
   '/compare/wipster': typeof CompareWipsterRoute
   '/for/agencies': typeof ForAgenciesRoute
@@ -196,10 +212,12 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRouteRouteWithChildren
+  '/account': typeof AccountRoute
   '/mono': typeof MonoRoute
   '/pricing': typeof PricingRoute
   '/sign-in': typeof SignInRouteWithChildren
   '/sign-up': typeof SignUpRouteWithChildren
+  '/agents/authorize': typeof AgentsAuthorizeRoute
   '/compare/frameio': typeof CompareFrameioRoute
   '/compare/wipster': typeof CompareWipsterRoute
   '/dashboard/$teamSlug': typeof DashboardTeamSlugRouteWithChildren
@@ -222,10 +240,12 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/dashboard'
+    | '/account'
     | '/mono'
     | '/pricing'
     | '/sign-in'
     | '/sign-up'
+    | '/agents/authorize'
     | '/compare/frameio'
     | '/compare/wipster'
     | '/dashboard/$teamSlug'
@@ -245,10 +265,12 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/account'
     | '/mono'
     | '/pricing'
     | '/sign-in'
     | '/sign-up'
+    | '/agents/authorize'
     | '/compare/frameio'
     | '/compare/wipster'
     | '/for/agencies'
@@ -267,10 +289,12 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/dashboard'
+    | '/account'
     | '/mono'
     | '/pricing'
     | '/sign-in'
     | '/sign-up'
+    | '/agents/authorize'
     | '/compare/frameio'
     | '/compare/wipster'
     | '/dashboard/$teamSlug'
@@ -292,10 +316,12 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DashboardRouteRoute: typeof DashboardRouteRouteWithChildren
+  AccountRoute: typeof AccountRoute
   MonoRoute: typeof MonoRoute
   PricingRoute: typeof PricingRoute
   SignInRoute: typeof SignInRouteWithChildren
   SignUpRoute: typeof SignUpRouteWithChildren
+  AgentsAuthorizeRoute: typeof AgentsAuthorizeRoute
   CompareFrameioRoute: typeof CompareFrameioRoute
   CompareWipsterRoute: typeof CompareWipsterRoute
   ForAgenciesRoute: typeof ForAgenciesRoute
@@ -312,6 +338,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/account': {
+      id: '/account'
+      path: '/account'
+      fullPath: '/account'
+      preLoaderRoute: typeof AccountRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboard': {
@@ -347,6 +380,13 @@ declare module '@tanstack/react-router' {
       path: '/sign-up'
       fullPath: '/sign-up'
       preLoaderRoute: typeof SignUpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/agents/authorize': {
+      id: '/agents/authorize'
+      path: '/agents/authorize'
+      fullPath: '/agents/authorize'
+      preLoaderRoute: typeof AgentsAuthorizeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/compare/frameio': {
@@ -535,10 +575,12 @@ const SignUpRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DashboardRouteRoute: DashboardRouteRouteWithChildren,
+  AccountRoute: AccountRoute,
   MonoRoute: MonoRoute,
   PricingRoute: PricingRoute,
   SignInRoute: SignInRouteWithChildren,
   SignUpRoute: SignUpRouteWithChildren,
+  AgentsAuthorizeRoute: AgentsAuthorizeRoute,
   CompareFrameioRoute: CompareFrameioRoute,
   CompareWipsterRoute: CompareWipsterRoute,
   ForAgenciesRoute: ForAgenciesRoute,

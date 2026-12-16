@@ -1,14 +1,6 @@
 import { ConvexError, v } from "convex/values";
-import { query } from "./_generated/server";
-import { internalMutation, mutation } from "./functions";
-import {
-  getUser,
-  identityAvatarUrl,
-  identityEmail,
-  identityName,
-  requireUser,
-  requireTeamAccess,
-} from "./auth";
+import { internalMutation, mutation, query } from "./functions";
+import { requireActor, requireTeamAccess, sessionActor } from "./auth";
 import { DELETE_WITH_SUBSCRIPTION_MESSAGE, getTeamSubscriptionState } from "./billingHelpers";
 import { deleteVideoAndDependents } from "./videos";
 
@@ -38,7 +30,7 @@ export const create = mutation({
     name: v.string(),
   },
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const actor = requireActor(ctx.actor);
 
     let slug = generateSlug(args.name);
     let existingWithSlug = await ctx.db
@@ -59,17 +51,17 @@ export const create = mutation({
     const teamId = await ctx.db.insert("teams", {
       name: args.name,
       slug,
-      ownerClerkId: user.subject,
+      ownerClerkId: actor.userId,
       plan: "basic",
       billingStatus: "not_subscribed",
     });
 
     await ctx.db.insert("teamMembers", {
       teamId,
-      userClerkId: user.subject,
-      userEmail: normalizedEmail(identityEmail(user)),
-      userName: identityName(user),
-      userAvatarUrl: identityAvatarUrl(user),
+      userClerkId: actor.userId,
+      userEmail: normalizedEmail(actor.email),
+      userName: actor.name,
+      userAvatarUrl: actor.avatarUrl,
       role: "owner",
     });
 
@@ -83,12 +75,12 @@ export const create = mutation({
 export const list = query({
   args: {},
   handler: async (ctx) => {
-    const user = await getUser(ctx);
-    if (!user) return [];
+    const actor = ctx.actor;
+    if (!actor) return [];
 
     const memberships = await ctx.db
       .query("teamMembers")
-      .withIndex("by_user", (q) => q.eq("userClerkId", user.subject))
+      .withIndex("by_user", (q) => q.eq("userClerkId", actor.userId))
       .collect();
 
     const teams = await Promise.all(
@@ -105,12 +97,12 @@ export const list = query({
 export const listWithProjects = query({
   args: {},
   handler: async (ctx) => {
-    const user = await getUser(ctx);
-    if (!user) return [];
+    const actor = ctx.actor;
+    if (!actor) return [];
 
     const memberships = await ctx.db
       .query("teamMembers")
-      .withIndex("by_user", (q) => q.eq("userClerkId", user.subject))
+      .withIndex("by_user", (q) => q.eq("userClerkId", actor.userId))
       .collect();
 
     const teams = await Promise.all(
@@ -167,7 +159,7 @@ export const listWithProjects = query({
 export const get = query({
   args: { teamId: v.id("teams") },
   handler: async (ctx, args) => {
-    const { membership } = await requireTeamAccess(ctx, args.teamId);
+    const { membership } = await requireTeamAccess(ctx, ctx.actor, args.teamId);
     const team = await ctx.db.get(args.teamId);
     if (!team) return null;
     return { ...team, role: membership.role };
@@ -177,7 +169,7 @@ export const get = query({
 export const getMembers = query({
   args: { teamId: v.id("teams") },
   handler: async (ctx, args) => {
-    await requireTeamAccess(ctx, args.teamId);
+    await requireTeamAccess(ctx, ctx.actor, args.teamId);
 
     const memberships = await ctx.db
       .query("teamMembers")
@@ -198,7 +190,7 @@ export const update = mutation({
     name: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireTeamAccess(ctx, args.teamId, "admin");
+    await requireTeamAccess(ctx, ctx.actor, args.teamId, "admin");
 
     const updates: Partial<{ name: string }> = {};
     if (args.name) updates.name = args.name;
@@ -214,7 +206,7 @@ export const inviteMember = mutation({
     role: v.union(v.literal("admin"), v.literal("member"), v.literal("viewer")),
   },
   handler: async (ctx, args) => {
-    const { user } = await requireTeamAccess(ctx, args.teamId, "admin");
+    const { actor } = await requireTeamAccess(ctx, ctx.actor, args.teamId, "admin");
 
     const inviteEmail = normalizedEmail(args.email);
 
@@ -245,8 +237,8 @@ export const inviteMember = mutation({
       teamId: args.teamId,
       email: inviteEmail,
       role: args.role,
-      invitedByClerkId: user.subject,
-      invitedByName: identityName(user),
+      invitedByClerkId: actor.userId,
+      invitedByName: actor.name,
       token,
       expiresAt,
     });
@@ -258,7 +250,7 @@ export const inviteMember = mutation({
 export const getInvites = query({
   args: { teamId: v.id("teams") },
   handler: async (ctx, args) => {
-    await requireTeamAccess(ctx, args.teamId, "admin");
+    await requireTeamAccess(ctx, ctx.actor, args.teamId, "admin");
 
     const invites = await ctx.db
       .query("teamInvites")
@@ -272,7 +264,7 @@ export const getInvites = query({
 export const acceptInvite = mutation({
   args: { token: v.string() },
   handler: async (ctx, args) => {
-    const user = await requireUser(ctx);
+    const actor = requireActor(ctx.actor);
 
     const invite = await ctx.db
       .query("teamInvites")
@@ -287,14 +279,14 @@ export const acceptInvite = mutation({
       throw new Error("Invite has expired");
     }
 
-    if (invite.email !== normalizedEmail(identityEmail(user))) {
+    if (invite.email !== normalizedEmail(actor.email)) {
       throw new Error("Invite is for a different email address");
     }
 
     const existingMembership = await ctx.db
       .query("teamMembers")
       .withIndex("by_team_and_user", (q) =>
-        q.eq("teamId", invite.teamId).eq("userClerkId", user.subject),
+        q.eq("teamId", invite.teamId).eq("userClerkId", actor.userId),
       )
       .unique();
 
@@ -304,10 +296,10 @@ export const acceptInvite = mutation({
 
     await ctx.db.insert("teamMembers", {
       teamId: invite.teamId,
-      userClerkId: user.subject,
-      userEmail: normalizedEmail(identityEmail(user)),
-      userName: identityName(user),
-      userAvatarUrl: identityAvatarUrl(user),
+      userClerkId: actor.userId,
+      userEmail: normalizedEmail(actor.email),
+      userName: actor.name,
+      userAvatarUrl: actor.avatarUrl,
       role: invite.role,
     });
 
@@ -347,7 +339,7 @@ export const removeMember = mutation({
     membershipId: v.id("teamMembers"),
   },
   handler: async (ctx, args) => {
-    const { user } = await requireTeamAccess(ctx, args.teamId, "admin");
+    const { actor } = await requireTeamAccess(ctx, ctx.actor, args.teamId, "admin");
 
     const [team, membership] = await Promise.all([
       ctx.db.get(args.teamId),
@@ -366,7 +358,7 @@ export const removeMember = mutation({
       throw new Error("Cannot remove the team owner");
     }
 
-    if (membership.userClerkId === user.subject) {
+    if (membership.userClerkId === actor.userId) {
       throw new Error("Cannot remove yourself. Use leave instead.");
     }
 
@@ -381,7 +373,7 @@ export const updateMemberRole = mutation({
     role: v.union(v.literal("admin"), v.literal("member"), v.literal("viewer")),
   },
   handler: async (ctx, args) => {
-    await requireTeamAccess(ctx, args.teamId, "admin");
+    await requireTeamAccess(ctx, ctx.actor, args.teamId, "admin");
 
     const [team, membership] = await Promise.all([
       ctx.db.get(args.teamId),
@@ -403,12 +395,12 @@ export const updateMemberRole = mutation({
 export const leave = mutation({
   args: { teamId: v.id("teams") },
   handler: async (ctx, args) => {
-    const { user, membership } = await requireTeamAccess(ctx, args.teamId);
+    const { actor, membership } = await requireTeamAccess(ctx, ctx.actor, args.teamId);
 
     const team = await ctx.db.get(args.teamId);
     if (!team) return;
 
-    if (team.ownerClerkId === user.subject) {
+    if (team.ownerClerkId === actor.userId) {
       throw new Error("Team owner cannot leave. Transfer ownership first.");
     }
 
@@ -421,7 +413,8 @@ export const deleteTeamData = internalMutation({
   args: { teamId: v.id("teams") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await requireTeamAccess(ctx, args.teamId, "owner");
+    // Runs inside `billing.deleteTeam`, which carries the owner's session.
+    await requireTeamAccess(ctx, await sessionActor(ctx), args.teamId, "owner");
     const subscriptionState = await getTeamSubscriptionState(ctx, args.teamId);
     if (subscriptionState.liveSubscriptionCount > 0) {
       throw new Error(DELETE_WITH_SUBSCRIPTION_MESSAGE);

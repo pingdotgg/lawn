@@ -1,9 +1,9 @@
 import { v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
-import { internalQuery, query, MutationCtx, QueryCtx } from "./_generated/server";
-import { internalMutation, mutation } from "./functions";
+import { internalQuery, MutationCtx, QueryCtx } from "./_generated/server";
+import { internalMutation, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
-import { identityName, requireProjectAccess, requireVideoAccess } from "./auth";
+import { requireProjectAccess, requireVideoAccess, type Actor } from "./auth";
 import { Doc, Id } from "./_generated/dataModel";
 import { generateUniqueToken } from "./security";
 import { resolveActiveShareGrant } from "./shareAccess";
@@ -421,6 +421,9 @@ async function insertVersionRecord(
     title: latest.title,
     description: latest.description,
     visibility: latest.visibility,
+    // Like visibility, this is a property of the whole stack. Without it a new
+    // version would fall back to the default and expose older cuts again.
+    allowPublicVersionBrowsing: latest.allowPublicVersionBrowsing,
     publicId: args.publicId,
     fileSize: args.fileSize,
     contentType: args.contentType,
@@ -482,15 +485,15 @@ export const create = mutation({
     contentType: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const { user, project } = await requireProjectAccess(ctx, args.projectId, "member");
+    const { actor, project } = await requireProjectAccess(ctx, ctx.actor, args.projectId, "member");
     assertVideoFileSizeAllowed(args.fileSize ?? 0);
     await assertTeamCanStoreBytes(ctx, project.teamId, args.fileSize ?? 0);
     const publicId = await generatePublicId(ctx);
 
     const videoId = await ctx.db.insert("videos", {
       projectId: args.projectId,
-      uploadedByClerkId: user.subject,
-      uploaderName: identityName(user),
+      uploadedByClerkId: actor.userId,
+      uploaderName: actor.name,
       title: args.title,
       description: args.description,
       fileSize: args.fileSize,
@@ -515,10 +518,10 @@ export const createVersion = mutation({
   },
   handler: async (ctx, args) => {
     const {
-      user,
+      actor,
       video: sourceVideo,
       project,
-    } = await requireVideoAccess(ctx, args.sourceVideoId, "member");
+    } = await requireVideoAccess(ctx, ctx.actor, args.sourceVideoId, "member");
     const { versions, latest } = await getStackVersions(ctx, sourceVideo);
 
     // requireVideoAccess already verified team membership on the source video's
@@ -530,8 +533,8 @@ export const createVersion = mutation({
     return await insertVersionRecord(ctx, {
       latest,
       stackSize: versions.length,
-      uploadedByClerkId: user.subject,
-      uploaderName: identityName(user),
+      uploadedByClerkId: actor.userId,
+      uploaderName: actor.name,
       publicId: await generatePublicId(ctx),
       fileSize: args.fileSize,
       contentType: args.contentType,
@@ -546,7 +549,7 @@ export const list = query({
     sort: v.optional(dashboardSortValidator),
   },
   handler: async (ctx, args) => {
-    await requireProjectAccess(ctx, args.projectId);
+    await requireProjectAccess(ctx, ctx.actor, args.projectId);
 
     const result =
       args.sort === "alphabetical"
@@ -592,7 +595,7 @@ export const list = query({
 export const get = query({
   args: { videoId: v.id("videos") },
   handler: async (ctx, args) => {
-    const { video, membership } = await requireVideoAccess(ctx, args.videoId);
+    const { video, membership } = await requireVideoAccess(ctx, ctx.actor, args.videoId);
     return {
       ...video,
       uploaderName: video.uploaderName ?? "Unknown",
@@ -607,7 +610,7 @@ export const get = query({
 export const listVersions = query({
   args: { videoId: v.id("videos") },
   handler: async (ctx, args) => {
-    const { video } = await requireVideoAccess(ctx, args.videoId);
+    const { video } = await requireVideoAccess(ctx, ctx.actor, args.videoId);
 
     const { versions } = await getStackVersions(ctx, video);
 
@@ -911,7 +914,7 @@ export const update = mutation({
     description: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await requireVideoAccess(ctx, args.videoId, "member");
+    await requireVideoAccess(ctx, ctx.actor, args.videoId, "member");
 
     const updates: Partial<{ title: string; description: string }> = {};
     if (args.title !== undefined) updates.title = args.title;
@@ -946,10 +949,15 @@ async function forEachVideoStack(
 }
 
 // Returns the ids of every version in the moved stack.
-async function moveVideoStack(ctx: MutationCtx, videoId: Id<"videos">, projectId: Id<"projects">) {
+async function moveVideoStack(
+  ctx: MutationCtx,
+  actor: Actor | null,
+  videoId: Id<"videos">,
+  projectId: Id<"projects">,
+) {
   // Validate access to the SOURCE: `requireVideoAccess` loads the video and its
   // current (source) project, and requires `member` on the source folder's team.
-  const { project: sourceProject, video } = await requireVideoAccess(ctx, videoId, "member");
+  const { project: sourceProject, video } = await requireVideoAccess(ctx, actor, videoId, "member");
   const { versions } = await getStackVersions(ctx, video);
   const versionIds = versions.map((version) => version._id);
 
@@ -963,7 +971,7 @@ async function moveVideoStack(ctx: MutationCtx, videoId: Id<"videos">, projectId
 
   // Validate the DESTINATION: caller must be a member of the destination
   // folder's team, and that team must match the source video's team.
-  const { project: dest } = await requireProjectAccess(ctx, projectId, "member");
+  const { project: dest } = await requireProjectAccess(ctx, actor, projectId, "member");
   if (dest.teamId !== sourceProject.teamId) {
     throw new Error("Can't move a video to a different team");
   }
@@ -972,8 +980,8 @@ async function moveVideoStack(ctx: MutationCtx, videoId: Id<"videos">, projectId
   return versionIds;
 }
 
-async function loadStackForDelete(ctx: MutationCtx, videoId: Id<"videos">) {
-  const { video } = await requireVideoAccess(ctx, videoId, "admin");
+async function loadStackForDelete(ctx: MutationCtx, actor: Actor | null, videoId: Id<"videos">) {
+  const { video } = await requireVideoAccess(ctx, actor, videoId, "admin");
   const { versions } = await getStackVersions(ctx, video);
   return versions.map((version) => version._id);
 }
@@ -987,10 +995,11 @@ async function deleteStackVersions(ctx: MutationCtx, versionIds: Id<"videos">[])
 
 async function updateVideoWorkflowStatus(
   ctx: MutationCtx,
+  actor: Actor | null,
   videoId: Id<"videos">,
   workflowStatus: WorkflowStatus,
 ) {
-  await requireVideoAccess(ctx, videoId, "member");
+  await requireVideoAccess(ctx, actor, videoId, "member");
   await ctx.db.patch(videoId, { workflowStatus });
 }
 
@@ -1000,7 +1009,7 @@ export const move = mutation({
     projectId: v.id("projects"), // destination folder
   },
   handler: async (ctx, args) => {
-    await moveVideoStack(ctx, args.videoId, args.projectId);
+    await moveVideoStack(ctx, ctx.actor, args.videoId, args.projectId);
   },
 });
 
@@ -1009,7 +1018,7 @@ export const moveMany = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     await forEachVideoStack(args.videoIds, (videoId) =>
-      moveVideoStack(ctx, videoId, args.projectId),
+      moveVideoStack(ctx, ctx.actor, videoId, args.projectId),
     );
     return null;
   },
@@ -1021,7 +1030,7 @@ export const setVisibility = mutation({
     visibility: visibilityValidator,
   },
   handler: async (ctx, args) => {
-    const { video } = await requireVideoAccess(ctx, args.videoId, "member");
+    const { video } = await requireVideoAccess(ctx, ctx.actor, args.videoId, "member");
 
     // Visibility is a property of the whole video, not a single cut. Apply it to
     // every version in the stack so the public/private state can't drift between
@@ -1043,7 +1052,7 @@ export const setPublicVersionBrowsing = mutation({
     enabled: v.boolean(),
   },
   handler: async (ctx, args) => {
-    const { video } = await requireVideoAccess(ctx, args.videoId, "member");
+    const { video } = await requireVideoAccess(ctx, ctx.actor, args.videoId, "member");
 
     // Like visibility, version browsing is a property of the whole video. Keep it
     // consistent across every version in the stack.
@@ -1064,7 +1073,7 @@ export const updateWorkflowStatus = mutation({
     workflowStatus: workflowStatusValidator,
   },
   handler: async (ctx, args) => {
-    await updateVideoWorkflowStatus(ctx, args.videoId, args.workflowStatus);
+    await updateVideoWorkflowStatus(ctx, ctx.actor, args.videoId, args.workflowStatus);
   },
 });
 
@@ -1073,7 +1082,7 @@ export const updateWorkflowStatusMany = mutation({
   returns: v.null(),
   handler: async (ctx, args) => {
     for (const videoId of uniqueBulkVideoIds(args.videoIds)) {
-      await updateVideoWorkflowStatus(ctx, videoId, args.workflowStatus);
+      await updateVideoWorkflowStatus(ctx, ctx.actor, videoId, args.workflowStatus);
     }
     return null;
   },
@@ -1085,7 +1094,7 @@ export const remove = mutation({
     replacementVideoId: v.union(v.id("videos"), v.null()),
   }),
   handler: async (ctx, args) => {
-    const { video } = await requireVideoAccess(ctx, args.videoId, "admin");
+    const { video } = await requireVideoAccess(ctx, ctx.actor, args.videoId, "admin");
     const replacementVideoId = await deleteVersionAndRenumberStack(ctx, video);
     const result = await deleteVideoDependentsBatch(
       ctx,
@@ -1105,7 +1114,7 @@ export const removeStack = mutation({
   args: { videoId: v.id("videos") },
   returns: v.null(),
   handler: async (ctx, args) => {
-    await deleteStackVersions(ctx, await loadStackForDelete(ctx, args.videoId));
+    await deleteStackVersions(ctx, await loadStackForDelete(ctx, ctx.actor, args.videoId));
     return null;
   },
 });
@@ -1118,7 +1127,7 @@ export const removeStacks = mutation({
     // version cap fails cleanly instead of hitting the scheduler limit.
     const versionIds: Id<"videos">[] = [];
     await forEachVideoStack(args.videoIds, async (videoId) => {
-      const stackVersionIds = await loadStackForDelete(ctx, videoId);
+      const stackVersionIds = await loadStackForDelete(ctx, ctx.actor, videoId);
       versionIds.push(...stackVersionIds);
       return stackVersionIds;
     });
@@ -1678,7 +1687,7 @@ export const releaseCronLock = internalMutation({
 export const getVideoForPlayback = query({
   args: { videoId: v.id("videos") },
   handler: async (ctx, args) => {
-    const { video } = await requireVideoAccess(ctx, args.videoId, "viewer");
+    const { video } = await requireVideoAccess(ctx, ctx.actor, args.videoId, "viewer");
     return video;
   },
 });
@@ -1705,7 +1714,7 @@ export const updateDuration = mutation({
     duration: v.number(),
   },
   handler: async (ctx, args) => {
-    await requireVideoAccess(ctx, args.videoId, "member");
+    await requireVideoAccess(ctx, ctx.actor, args.videoId, "member");
     await ctx.db.patch(args.videoId, { duration: args.duration });
   },
 });
