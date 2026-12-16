@@ -269,14 +269,29 @@ async function authenticatedForm(ctx: ActionCtx, request: Request): Promise<Form
   const invalid = invalidParams(params);
   if (invalid) return refuse(invalid);
 
+  // A client that tried the Authorization header is told so with a 401 and a
+  // matching challenge (RFC 6749 section 5.2). Form credentials get a 400.
+  const refuseClient = () => ({
+    ok: false as const,
+    response: request.headers.has("authorization")
+      ? Response.json(
+          { error: "invalid_client" },
+          {
+            status: 401,
+            headers: { ...cors, ...noStore, "www-authenticate": 'Basic realm="lawn"' },
+          },
+        )
+      : oauthError("invalid_client"),
+  });
+
   const credentials = clientCredentials(request, params);
-  if (!credentials?.id) return refuse("invalid_client");
+  if (!credentials?.id) return refuseClient();
   const client = await ctx.runQuery(internal.agentAuth.client, { id: credentials.id });
-  if (!client || client.method !== credentials.method) return refuse("invalid_client");
+  if (!client || client.method !== credentials.method) return refuseClient();
   if (client.method !== "none") {
     const presented = credentials.secret ? await hashSecret(credentials.secret) : null;
     if (!client.secretHash || !presented || !equalHashes(client.secretHash, presented)) {
-      return refuse("invalid_client");
+      return refuseClient();
     }
   }
   return { ok: true, params, client };
