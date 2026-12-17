@@ -283,21 +283,19 @@ export default function WatchPage() {
   return (
     <div className="flex h-[100dvh] flex-col bg-[#f0f0e8]">
       {/* Header */}
-      <header className="flex flex-shrink-0 items-center justify-between gap-2 border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-5 py-3">
-        <div className="flex min-w-0 items-center gap-4">
+      <header className="flex flex-shrink-0 items-center justify-between gap-2 border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-3 py-2 max-sm:flex-wrap sm:px-5 sm:py-3">
+        <div className="flex min-w-0 items-center gap-2 max-sm:grow max-sm:basis-44 sm:gap-4">
           <Link
             preload="intent"
             to="/"
-            className="flex items-center gap-2 text-sm font-bold text-[#888] hover:text-[#1a1a1a]"
+            className="flex items-center gap-2 text-sm font-bold text-[#888] hover:text-[#1a1a1a] max-sm:min-h-11 max-sm:min-w-11"
           >
             lawn
           </Link>
           <div className="h-4 w-[2px] bg-[#1a1a1a]/20" />
-          <h1 className="max-w-[150px] min-w-0 truncate text-base font-black sm:max-w-[300px]">
-            {video.title}
-          </h1>
+          <h1 className="min-w-0 truncate text-base font-black sm:max-w-[300px]">{video.title}</h1>
         </div>
-        <div className="flex shrink-0 items-center gap-3 text-xs text-[#888]">
+        <div className="flex shrink-0 items-center gap-3 text-xs text-[#888] max-sm:ml-auto">
           {video.duration && (
             <>
               <span className="hidden text-[#ccc] sm:inline">·</span>
@@ -310,7 +308,7 @@ export default function WatchPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-8"
+                  className="max-sm:h-11"
                   aria-label={`Select version, currently v${video.versionNumber}`}
                 >
                   <Layers3 className="h-4 w-4" />
@@ -342,7 +340,7 @@ export default function WatchPage() {
           <Button
             variant="outline"
             size="sm"
-            className="h-8"
+            className="max-sm:h-11"
             onClick={() => void handleDownload()}
             disabled={isDownloading}
             aria-label={isDownloading ? "Preparing download" : "Download video"}
@@ -353,7 +351,8 @@ export default function WatchPage() {
           <Button
             variant="outline"
             size="sm"
-            className="h-8 lg:hidden"
+            className="max-sm:h-11 lg:hidden"
+            aria-label={comments?.length ? `Open comments (${comments.length})` : "Open comments"}
             onClick={() => setMobileCommentsOpen(true)}
           >
             <MessageSquare className="h-4 w-4" />
