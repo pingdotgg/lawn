@@ -60,17 +60,17 @@ function DownloadFailure({ message, onDismiss }: { message: string; onDismiss: (
   return (
     <div className="ml-auto flex shrink-0 items-center text-foreground">
       <Dialog>
-        <DialogTrigger
-          aria-label="Download failed, view details"
-          className="focus-ring flex h-11 flex-col items-center justify-center text-xs font-bold whitespace-nowrap hover:bg-[#dc2626]/10 sm:flex-row sm:gap-3 sm:text-sm lg:h-8"
-        >
+        <DialogTrigger className="focus-ring flex h-11 flex-col items-center justify-center text-xs font-bold whitespace-nowrap hover:bg-[#dc2626]/10 sm:flex-row sm:gap-3 sm:text-sm lg:h-8">
           <span className="flex items-center gap-1 sm:gap-2">
             <AlertCircle className="size-4 text-(--destructive)" aria-hidden="true" />
-            <span className="sm:hidden">Failed</span>
+            <span className="sm:hidden">
+              <span className="sr-only">Download </span>Failed
+            </span>
             <span className="hidden sm:inline">Download failed</span>
           </span>
-          <span className="text-xs font-medium underline underline-offset-2 max-sm:capitalize">
-            <span className="hidden sm:inline">View </span>details
+          <span className="text-xs font-medium underline underline-offset-2">
+            <span className="sm:hidden">Details</span>
+            <span className="hidden sm:inline">View details</span>
           </span>
         </DialogTrigger>
         <DialogContent
@@ -142,6 +142,8 @@ export default function SharePage() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const downloadButtonRef = useRef<HTMLButtonElement>(null);
+  const headerTitleRef = useRef<HTMLHeadingElement>(null);
+  const [titleTruncated, setTitleTruncated] = useState(false);
   const playerRef = useRef<VideoPlayerHandle | null>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const grantRequestIdRef = useRef(0);
@@ -163,6 +165,18 @@ export default function SharePage() {
   }, [token]);
 
   const { shareInfo, videoData, comments } = useShareData({ token, grantToken });
+
+  useLayoutEffect(() => {
+    const heading = headerTitleRef.current;
+    if (!heading) return;
+
+    const measure = () => setTitleTruncated(heading.scrollWidth > heading.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(heading);
+    return () => observer.disconnect();
+  }, [discussion.stacked, videoData?.video?.title, downloadError, isDownloading]);
+
   const muxPlaybackId = grantToken ? (videoData?.video?.muxPlaybackId ?? null) : null;
   const playbackSource = selectMuxPlaybackSource({
     scopeKey: token,
@@ -537,6 +551,11 @@ export default function SharePage() {
       {!discussion.stacked && (
         <h1 className="text-xl font-black text-[#1a1a1a] sm:text-2xl">{video.title}</h1>
       )}
+      {discussion.stacked && titleTruncated && (
+        <p aria-hidden="true" className="font-black text-[#1a1a1a]">
+          {video.title}
+        </p>
+      )}
       {video.description && <p className="mt-1 text-[#888]">{video.description}</p>}
       <div
         className={cn(
@@ -587,7 +606,7 @@ export default function SharePage() {
           </Link>
           {discussion.stacked && (
             <h1
-              title={video.title}
+              ref={headerTitleRef}
               className={cn("min-w-0 truncate font-black", downloadError && "max-sm:text-sm")}
             >
               {video.title}
