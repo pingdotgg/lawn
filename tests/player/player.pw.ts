@@ -37,8 +37,11 @@ test("J/K/L, held keys, frame steps, Space, mute, fullscreen and browser shortcu
   await page.keyboard.down("l");
   await page.keyboard.down("l");
   await page.keyboard.up("l");
-  expect((await mediaState(page)).rate).toBe(4);
+  const at4x = await mediaState(page);
+  expect(at4x.rate).toBe(4);
+  await expect.poll(async () => (await mediaState(page)).time).toBeGreaterThan(at4x.time + 0.1);
   await page.keyboard.press("k");
+  await expect.poll(async () => (await mediaState(page)).paused).toBe(true);
   const stopped = (await mediaState(page)).time;
   await page.keyboard.press("k");
   await page.waitForTimeout(150);
