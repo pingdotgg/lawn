@@ -2,7 +2,7 @@ import { useAction, useMutation } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Link, useParams } from "@tanstack/react-router";
 import { useUser } from "@clerk/tanstack-react-start";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { VideoPlayer, type VideoPlayerHandle } from "@/components/video-player/VideoPlayer";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -86,7 +86,7 @@ export default function SharePage() {
   const isRequestingGrant = grantRequest?.shareToken === token;
 
   // On short screens, fit the frame and its controls above the video details.
-  useEffect(() => {
+  useLayoutEffect(() => {
     const media = window.matchMedia("(orientation: landscape) and (max-height: 36rem)");
     const update = () => setShortViewport(media.matches);
     update();

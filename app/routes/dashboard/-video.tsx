@@ -406,7 +406,7 @@ export default function VideoPage() {
   const [currentTime, setCurrentTime] = useState(0);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState("");
-  const [highlightedCommentId, setHighlightedCommentId] = useState<Id<"comments"> | undefined>();
+  const [highlight, setHighlight] = useState<{ id: Id<"comments"> }>();
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
   const discussion = useDiscussionSidebar("dashboard-discussion-sidebar");
@@ -893,20 +893,25 @@ export default function VideoPage() {
     resolvedVideoId,
   ]);
 
-  const { openDrawer, closeDrawer, drawerOpen, sidebarRef } = discussion;
+  const { openDiscussion, closeDrawer, open: discussionOpen, sidebarRef } = discussion;
   const handleMarkerClick = useCallback(
     (comment: { _id: string }) => {
-      openDrawer();
-      setHighlightedCommentId(comment._id as Id<"comments">);
-      setTimeout(() => setHighlightedCommentId(undefined), 3000);
+      openDiscussion();
+      setHighlight({ id: comment._id as Id<"comments"> });
     },
-    [openDrawer],
+    [openDiscussion],
   );
 
   useEffect(() => {
-    if (!drawerOpen || !highlightedCommentId || !commentsThreaded) return;
+    if (!highlight) return;
+    const timer = setTimeout(() => setHighlight(undefined), 3000);
+    return () => clearTimeout(timer);
+  }, [highlight]);
+
+  useEffect(() => {
+    if (!discussionOpen || !highlight || !commentsThreaded) return;
     sidebarRef.current?.querySelector("[data-highlighted]")?.scrollIntoView({ block: "nearest" });
-  }, [drawerOpen, highlightedCommentId, commentsThreaded, sidebarRef]);
+  }, [discussionOpen, highlight, commentsThreaded, sidebarRef]);
 
   const requestDownload = useCallback(async () => {
     if (!video || video.status !== "ready" || !resolvedVideoId) return null;
@@ -923,9 +928,9 @@ export default function VideoPage() {
     (time: number) => {
       playerRef.current?.seekTo(time);
       closeDrawer();
-      setHighlightedCommentId(undefined);
+      setHighlight(undefined);
     },
-    [closeDrawer, playerRef, setHighlightedCommentId],
+    [closeDrawer, playerRef],
   );
 
   const handleExportComments = useCallback(() => {
@@ -1231,7 +1236,7 @@ export default function VideoPage() {
           )}
           <VideoWatchers watchers={watchers} />
         </div>
-        <div className="flex w-full items-center justify-between gap-2 min-[30rem]:w-auto lg:gap-3 2xl:border-l-2 2xl:border-[#1a1a1a]/20 2xl:pl-3">
+        <div className="flex w-full items-center justify-between gap-1.5 min-[30rem]:w-auto lg:gap-3 2xl:border-l-2 2xl:border-[#1a1a1a]/20 2xl:pl-3">
           {showVersionSelector && (
             <VersionSelector
               versions={versions}
@@ -1305,7 +1310,7 @@ export default function VideoPage() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          <DiscussionToggle discussion={discussion} className="size-9 min-w-0 px-0 lg:size-10" />
+          <DiscussionToggle discussion={discussion} className="size-11 shrink-0 px-0 lg:size-10" />
         </div>
       </DashboardHeader>
 
@@ -1532,7 +1537,7 @@ export default function VideoPage() {
               videoId={resolvedVideoId}
               comments={commentsThreaded}
               onTimestampClick={handleTimestampClick}
-              highlightedCommentId={highlightedCommentId}
+              highlightedCommentId={highlight?.id}
               canResolve={canEdit}
             />
           </div>

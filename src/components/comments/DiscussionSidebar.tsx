@@ -41,9 +41,9 @@ export function useDiscussionSidebar(id: string) {
     }
   }, [drawerOpen]);
 
-  const openDrawer = useCallback(() => {
-    setMode((current) => (current === "closed" ? "drawer" : current));
-  }, []);
+  const openDiscussion = useCallback(() => {
+    if (!open) setMode(mode === "closed" ? "drawer" : "inline-open");
+  }, [mode, open]);
 
   const closeDrawer = useCallback(() => {
     if (!drawerOpen) return;
@@ -63,7 +63,7 @@ export function useDiscussionSidebar(id: string) {
   }, [drawerOpen, closeDrawer]);
 
   function toggle() {
-    if (mode === "closed") openDrawer();
+    if (mode === "closed") openDiscussion();
     else if (drawerOpen) closeDrawer();
     else {
       setMode("inline");
@@ -79,7 +79,7 @@ export function useDiscussionSidebar(id: string) {
     sidebarRef,
     closeRef,
     toggle,
-    openDrawer,
+    openDiscussion,
     closeDrawer,
   };
 }
