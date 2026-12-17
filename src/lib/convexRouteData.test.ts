@@ -54,7 +54,7 @@ test("route prewarm intent handlers debounce repeated intent events", async () =
   assert.equal(calls, 1);
 });
 
-test("team dependent prewarm skips dependent query when resolveContext has no team", async () => {
+test("prewarmTeam only prewarms resolveContext without a teamId", () => {
   resetPrewarmDedupeForTests();
 
   const calls: Array<{ name: string; args: unknown }> = [];
@@ -69,10 +69,9 @@ test("team dependent prewarm skips dependent query when resolveContext has no te
     }) => {
       calls.push({ name: getFunctionName(query), args });
     },
-    query: async () => null,
   } as unknown as ConvexReactClient;
 
-  await prewarmTeam(convex, { teamSlug: "missing-team" });
+  prewarmTeam(convex, { teamSlug: "my-team" });
 
   assert.equal(calls.length, 1);
   assert.equal(calls[0].name, "workspace:resolveContext");

@@ -2,18 +2,36 @@ import { useAction, useMutation } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Link, useParams } from "@tanstack/react-router";
 import { useUser } from "@clerk/tanstack-react-start";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { VideoPlayer, type VideoPlayerHandle } from "@/components/video-player/VideoPlayer";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { triggerDownload } from "@/lib/download";
-import { formatDuration, formatTimestamp, formatRelativeTime } from "@/lib/utils";
+import { cn, formatDuration, formatTimestamp, formatRelativeTime } from "@/lib/utils";
 import { useVideoPresence } from "@/lib/useVideoPresence";
 import { VideoWatchers } from "@/components/presence/VideoWatchers";
 import { CommentText } from "@/components/comments/CommentText";
-import { Lock, Video, AlertCircle, MessageSquare, Clock, Download } from "lucide-react";
+import {
+  DiscussionSidebar,
+  DiscussionToggle,
+  useDiscussionSidebar,
+} from "@/components/comments/DiscussionSidebar";
+import {
+  Lock,
+  Video,
+  AlertCircle,
+  MessageSquare,
+  Clock,
+  Download,
+  Hourglass,
+  LoaderCircle,
+  RotateCw,
+  Send,
+  X,
+} from "lucide-react";
 import {
   prefetchHlsRuntime,
   selectMuxPlaybackSource,
@@ -35,6 +53,56 @@ type GrantRequest = {
   shareToken: string;
   requestId: number;
 };
+
+function DownloadFailure({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  return (
+    <div className="ml-auto flex shrink-0 items-center text-foreground">
+      <Dialog>
+        <DialogTrigger className="focus-ring flex h-11 flex-col items-center justify-center text-xs font-bold whitespace-nowrap hover:bg-[#dc2626]/10 sm:flex-row sm:gap-3 sm:text-sm lg:h-8">
+          <span className="flex items-center gap-1 sm:gap-2">
+            <AlertCircle className="size-4 text-(--destructive)" aria-hidden="true" />
+            <span className="sm:hidden">Failed</span>
+            <span className="hidden sm:inline">Download failed</span>
+          </span>
+          <span className="text-xs font-medium underline underline-offset-2">
+            <span className="sm:hidden">
+              Details<span className="sr-only"> for download</span>
+            </span>
+            <span className="hidden sm:inline">View details</span>
+          </span>
+        </DialogTrigger>
+        <DialogContent
+          aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            titleRef.current?.focus();
+          }}
+          className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-3 p-4 sm:p-6 [&>button:focus]:ring-(--accent)"
+        >
+          <DialogTitle ref={titleRef} tabIndex={-1} className="focus-ring mr-8 w-fit">
+            Download failed
+          </DialogTitle>
+          <p
+            tabIndex={0}
+            className="focus-ring min-h-0 min-w-0 overflow-y-auto overscroll-contain text-sm wrap-anywhere whitespace-pre-wrap text-foreground"
+          >
+            {message}
+          </p>
+        </DialogContent>
+      </Dialog>
+      <button
+        type="button"
+        aria-label="Dismiss download error"
+        onClick={onDismiss}
+        className="focus-ring grid size-11 place-items-center hover:bg-[#e8e8e0] lg:ml-2 lg:size-8"
+      >
+        <X className="size-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
 
 export default function SharePage() {
   const params = useParams({ strict: false });
@@ -66,15 +134,29 @@ export default function SharePage() {
     null,
   );
   const [currentTime, setCurrentTime] = useState(0);
+  const discussion = useDiscussionSidebar("share-discussion-sidebar");
+  const [shortViewport, setShortViewport] = useState(false);
   const [commentText, setCommentText] = useState("");
   const [isSubmittingComment, setIsSubmittingComment] = useState(false);
   const [commentError, setCommentError] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const downloadButtonRef = useRef<HTMLButtonElement>(null);
+  const [titleTruncated, setTitleTruncated] = useState(false);
   const playerRef = useRef<VideoPlayerHandle | null>(null);
+  const playerContainerRef = useRef<HTMLDivElement>(null);
   const grantRequestIdRef = useRef(0);
   const activeGrantRequestRef = useRef<GrantRequest | null>(null);
   const isRequestingGrant = grantRequest?.shareToken === token;
+
+  // On short screens, fit the frame and its controls above the video details.
+  useLayoutEffect(() => {
+    const media = window.matchMedia("(orientation: landscape) and (max-height: 36rem)");
+    const update = () => setShortViewport(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
 
   useEffect(() => {
     setIsDownloading(false);
@@ -82,6 +164,29 @@ export default function SharePage() {
   }, [token]);
 
   const { shareInfo, videoData, comments } = useShareData({ token, grantToken });
+
+  const measureHeaderTitle = useCallback(
+    (text: HTMLSpanElement | null) => {
+      const heading = text?.parentElement;
+      if (!text || !heading) return;
+
+      const measure = () => {
+        const textWidth = text.getBoundingClientRect().width;
+        setTitleTruncated(textWidth > heading.getBoundingClientRect().width);
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(heading);
+      // ResizeObserver doesn't report size changes for inline text.
+      document.fonts.addEventListener("loadingdone", measure);
+      return () => {
+        observer.disconnect();
+        document.fonts.removeEventListener("loadingdone", measure);
+      };
+    },
+    [videoData?.video?.title, downloadError, isDownloading],
+  );
+
   const muxPlaybackId = grantToken ? (videoData?.video?.muxPlaybackId ?? null) : null;
   const playbackSource = selectMuxPlaybackSource({
     scopeKey: token,
@@ -275,6 +380,11 @@ export default function SharePage() {
     return markers;
   }, [comments]);
 
+  function seekToComment(timestampSeconds: number) {
+    playerRef.current?.seekTo(timestampSeconds, { play: true });
+    playerContainerRef.current?.scrollIntoView({ block: "nearest" });
+  }
+
   const handleSubmitComment = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!grantToken || !commentText.trim() || isSubmittingComment) return;
@@ -298,15 +408,17 @@ export default function SharePage() {
   const handleDownload = useCallback(async () => {
     if (!grantToken || isDownloading) return;
 
-    setDownloadError(null);
     setIsDownloading(true);
     try {
       const result = await getDownloadUrl({ grantToken });
       triggerDownload(result.url, result.filename);
+      setDownloadError(null);
     } catch (error) {
       console.error("Failed to prepare shared download:", error);
       setDownloadError(
-        error instanceof Error ? error.message : "Unable to prepare this download right now.",
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : "Unable to prepare this download right now.",
       );
     } finally {
       setIsDownloading(false);
@@ -437,200 +549,320 @@ export default function SharePage() {
   }
 
   const video = videoData.video;
+  const playerFirst = shortViewport || discussion.stacked;
+
+  const videoDetails = (
+    <div
+      className={cn(
+        "wrap-anywhere",
+        discussion.stacked ? "space-y-1 pt-2 text-sm" : shortViewport && "order-1 px-3",
+      )}
+    >
+      {!discussion.stacked && (
+        <h1 className="text-xl font-black text-[#1a1a1a] sm:text-2xl">{video.title}</h1>
+      )}
+      {discussion.stacked && titleTruncated && (
+        <p aria-hidden="true" className="font-black text-[#1a1a1a]">
+          {video.title}
+        </p>
+      )}
+      {video.description && <p className="mt-1 text-[#888]">{video.description}</p>}
+      <div
+        className={cn(
+          "flex flex-wrap items-center text-[#888]",
+          discussion.stacked ? "gap-2 text-xs" : "mt-2 gap-3 text-sm sm:gap-4",
+        )}
+      >
+        {video.duration && <span className="font-mono">{formatDuration(video.duration)}</span>}
+        {comments && (
+          <span>
+            {comments.length} {comments.length === 1 ? "thread" : "threads"}
+          </span>
+        )}
+        <VideoWatchers watchers={watchers} className="ml-auto" />
+      </div>
+    </div>
+  );
+
+  const footer = (
+    <footer className="order-last border-t-2 border-[#1a1a1a] px-6 py-4">
+      <div className="mx-auto max-w-6xl text-center text-sm text-[#888]">
+        Shared via{" "}
+        <Link to="/" preload="intent" className="font-bold text-[#1a1a1a] hover:text-[#2d5a2d]">
+          lawn
+        </Link>
+      </div>
+    </footer>
+  );
 
   return (
-    <div className="min-h-screen bg-[#f0f0e8]">
-      <header className="border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-6 py-4">
-        <div className="mx-auto flex max-w-6xl items-center justify-between">
+    <div className="flex h-dvh flex-col bg-[#f0f0e8]">
+      <header className="shrink-0 border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-3 py-2 sm:px-6 lg:py-4">
+        <span role="alert" className="sr-only">
+          {downloadError && !isDownloading && "Download failed. View details or retry."}
+        </span>
+        <div
+          className={cn(
+            "mx-auto flex max-w-6xl items-center gap-3",
+            downloadError && "max-sm:gap-1",
+          )}
+        >
           <Link
             preload="intent"
             to="/"
-            className="flex items-center gap-2 text-sm font-bold text-[#888] hover:text-[#1a1a1a]"
+            className="focus-ring flex shrink-0 items-center gap-2 text-sm font-bold text-[#888] hover:text-[#1a1a1a] max-sm:min-h-11 max-sm:min-w-11"
           >
             lawn
           </Link>
+          {discussion.stacked && (
+            <h1 className={cn("min-w-0 truncate font-black", downloadError && "max-sm:text-sm")}>
+              <span ref={measureHeaderTitle}>{video.title}</span>
+            </h1>
+          )}
+          {downloadError && (
+            <DownloadFailure
+              message={downloadError}
+              onDismiss={() => {
+                setDownloadError(null);
+                downloadButtonRef.current?.focus();
+              }}
+            />
+          )}
           <Button
+            ref={downloadButtonRef}
             variant="outline"
             size="sm"
+            className={cn(
+              "focus-ring shrink-0 max-lg:h-11",
+              downloadError ? "max-sm:w-11 max-sm:px-0" : "ml-auto aria-disabled:opacity-50",
+            )}
+            aria-label={downloadError ? "Retry download" : undefined}
+            aria-disabled={!grantToken || isDownloading}
+            aria-busy={isDownloading}
             onClick={() => void handleDownload()}
-            disabled={!grantToken || isDownloading}
           >
-            <Download className="h-4 w-4" />
-            {isDownloading ? "Preparing..." : "Download"}
+            {downloadError ? (
+              <>
+                {isDownloading ? (
+                  <>
+                    <Hourglass aria-hidden="true" className="motion-safe:hidden" />
+                    <LoaderCircle
+                      aria-hidden="true"
+                      className="hidden motion-safe:block motion-safe:animate-spin"
+                    />
+                  </>
+                ) : (
+                  <RotateCw aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">Retry</span>
+              </>
+            ) : (
+              <>
+                <Download aria-hidden="true" />
+                {isDownloading ? "Preparing..." : "Download"}
+              </>
+            )}
           </Button>
+          <DiscussionToggle discussion={discussion} count={comments?.length} />
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 p-6">
-        {downloadError ? (
+      <main className={cn(discussion.layoutClassName, "mx-auto w-full max-w-6xl")}>
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            !discussion.stacked && "gap-4 overflow-y-auto sm:gap-6",
+            !playerFirst && "p-3 sm:p-6",
+          )}
+        >
+          {!discussion.stacked && videoDetails}
+
           <div
-            role="alert"
-            className="border-2 border-[#dc2626] bg-[#dc2626]/10 px-4 py-3 text-sm text-[#7f1d1d]"
+            ref={playerContainerRef}
+            className={cn(
+              "shrink-0 overflow-hidden border-y-2 border-[#1a1a1a] sm:border-x-2",
+              playerFirst ? "flex h-full flex-col" : "max-sm:-mx-3",
+            )}
           >
-            {downloadError}
-          </div>
-        ) : null}
-
-        <div>
-          <h1 className="text-2xl font-black text-[#1a1a1a]">{video.title}</h1>
-          {video.description && <p className="mt-1 text-[#888]">{video.description}</p>}
-          <div className="mt-2 flex items-center gap-4 text-sm text-[#888]">
-            {video.duration && <span className="font-mono">{formatDuration(video.duration)}</span>}
-            {comments && <span>{comments.length} threads</span>}
-            <VideoWatchers watchers={watchers} className="ml-auto" />
-          </div>
-        </div>
-
-        <div className="overflow-hidden border-2 border-[#1a1a1a]">
-          {playbackSource ? (
-            <>
-              {isLoadingPlayback || activePlaybackError ? (
-                <div
-                  className="flex items-center justify-between gap-3 bg-[#2a2114] px-4 py-2 text-sm text-[#fff1d5]"
-                  role="status"
-                  aria-live="polite"
-                >
-                  <span>{isLoadingPlayback ? "Repairing playback…" : activePlaybackError}</span>
-                  {activePlaybackError && !isLoadingPlayback ? (
-                    <Button variant="outline" size="sm" onClick={requestPlaybackRecovery}>
-                      Retry
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
-              <VideoPlayer
-                ref={playerRef}
-                src={playbackSource.url}
-                sourceRevision={playbackSource.revision}
-                poster={playbackSource.posterUrl}
-                comments={flattenedComments}
-                onTimeUpdate={setCurrentTime}
-                onPlaybackIssue={handlePlaybackIssue}
-                allowDownload={false}
-              />
-            </>
-          ) : (
-            <div className="relative aspect-video overflow-hidden rounded-xl border border-zinc-800/80 bg-black shadow-[0_10px_40px_rgba(0,0,0,0.45)]">
-              {video.thumbnailUrl?.startsWith("http") ? (
-                <img
-                  src={video.thumbnailUrl}
-                  alt={`${video.title} thumbnail`}
-                  className="h-full w-full object-cover blur-[4px]"
-                />
-              ) : null}
-              <div className="absolute inset-0 bg-black/45" />
-              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-white">
-                <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white/80" />
-                <p className="text-sm font-medium text-white/85">
-                  {activePlaybackError ??
-                    (isLoadingPlayback ? "Loading stream..." : "Preparing stream...")}
-                </p>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <section className="space-y-4 border-2 border-[#1a1a1a] bg-[#e8e8e0] p-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-black text-[#1a1a1a]">Comments</h2>
-            <span className="font-mono text-xs text-[#888]">{formatTimestamp(currentTime)}</span>
-          </div>
-
-          {isUserLoaded && user ? (
-            <form onSubmit={handleSubmitComment} className="space-y-2">
-              <div className="flex items-center gap-2 text-xs text-[#666]">
-                <Clock className="h-3.5 w-3.5" />
-                Comment at {formatTimestamp(currentTime)}
-              </div>
-              <Textarea
-                value={commentText}
-                onChange={(event) => setCommentText(event.target.value)}
-                placeholder="Leave a comment..."
-                className="min-h-[90px]"
-              />
-              {commentError ? <p className="text-xs text-[#dc2626]">{commentError}</p> : null}
-              <Button type="submit" disabled={!commentText.trim() || isSubmittingComment}>
-                <MessageSquare className="mr-1.5 h-4 w-4" />
-                {isSubmittingComment ? "Posting..." : "Post comment"}
-              </Button>
-            </form>
-          ) : (
-            <a
-              href={`/sign-in?redirect_url=${encodeURIComponent(`/share/${token}`)}`}
-              className="inline-flex"
-            >
-              <Button>
-                <MessageSquare className="mr-1.5 h-4 w-4" />
-                Sign in to comment
-              </Button>
-            </a>
-          )}
-
-          {comments === undefined ? (
-            <p className="text-sm text-[#888]">Loading comments...</p>
-          ) : comments.length === 0 ? (
-            <p className="text-sm text-[#888]">No comments yet.</p>
-          ) : (
-            <div className="space-y-3">
-              {comments.map((comment) => (
-                <article key={comment._id} className="border-2 border-[#1a1a1a] bg-[#f0f0e8] p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-sm font-bold text-[#1a1a1a]">{comment.userName}</div>
-                    <button
-                      type="button"
-                      className="font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a]"
-                      onClick={() =>
-                        playerRef.current?.seekTo(comment.timestampSeconds, { play: true })
-                      }
-                    >
-                      {formatTimestamp(comment.timestampSeconds)}
-                    </button>
+            {playbackSource ? (
+              <>
+                {isLoadingPlayback || activePlaybackError ? (
+                  <div
+                    className="flex items-center justify-between gap-3 bg-[#2a2114] px-4 py-2 text-sm text-[#fff1d5]"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <span>{isLoadingPlayback ? "Repairing playback…" : activePlaybackError}</span>
+                    {activePlaybackError && !isLoadingPlayback ? (
+                      <Button variant="outline" size="sm" onClick={requestPlaybackRecovery}>
+                        Retry
+                      </Button>
+                    ) : null}
                   </div>
-                  <p className="mt-1 text-sm break-words whitespace-pre-wrap text-[#1a1a1a]">
-                    <CommentText text={comment.text} />
+                ) : null}
+                <VideoPlayer
+                  ref={playerRef}
+                  src={playbackSource.url}
+                  sourceRevision={playbackSource.revision}
+                  poster={playbackSource.posterUrl}
+                  comments={flattenedComments}
+                  onTimeUpdate={setCurrentTime}
+                  onPlaybackIssue={handlePlaybackIssue}
+                  allowDownload={false}
+                  controlsBelow={playerFirst}
+                />
+              </>
+            ) : (
+              <div className="relative aspect-video flex-1 overflow-hidden rounded-xl border border-zinc-800/80 bg-black shadow-[0_10px_40px_rgba(0,0,0,0.45)]">
+                {video.thumbnailUrl?.startsWith("http") ? (
+                  <img
+                    src={video.thumbnailUrl}
+                    alt={`${video.title} thumbnail`}
+                    className="h-full w-full object-cover blur-[4px]"
+                  />
+                ) : null}
+                <div className="absolute inset-0 bg-black/45" />
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-white">
+                  <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white/80" />
+                  <p className="text-sm font-medium text-white/85">
+                    {activePlaybackError ??
+                      (isLoadingPlayback ? "Loading stream..." : "Preparing stream...")}
                   </p>
-                  <p className="mt-1 text-[11px] text-[#888]">
-                    {formatRelativeTime(comment._creationTime)}
-                  </p>
+                </div>
+              </div>
+            )}
+          </div>
 
-                  {comment.replies.length > 0 ? (
-                    <div className="mt-3 ml-4 space-y-2 border-l-2 border-[#1a1a1a] pl-3">
-                      {comment.replies.map((reply) => (
-                        <div key={reply._id} className="text-sm">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-[#1a1a1a]">{reply.userName}</span>
-                            <button
-                              type="button"
-                              className="font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a]"
-                              onClick={() =>
-                                playerRef.current?.seekTo(reply.timestampSeconds, { play: true })
-                              }
-                            >
-                              {formatTimestamp(reply.timestampSeconds)}
-                            </button>
-                          </div>
-                          <p className="break-words whitespace-pre-wrap text-[#1a1a1a]">
-                            <CommentText text={reply.text} />
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
-      </main>
-
-      <footer className="mt-8 border-t-2 border-[#1a1a1a] px-6 py-4">
-        <div className="mx-auto max-w-6xl text-center text-sm text-[#888]">
-          Shared via{" "}
-          <Link to="/" preload="intent" className="font-bold text-[#1a1a1a] hover:text-[#2d5a2d]">
-            lawn
-          </Link>
+          {!discussion.stacked && footer}
         </div>
-      </footer>
+
+        <DiscussionSidebar
+          discussion={discussion}
+          className="[container-type:size] overflow-y-auto bg-[#e8e8e0] lg:w-80 xl:w-96"
+        >
+          <div
+            className={cn(
+              "space-y-4 px-3 @xs:px-4 [@container(max-height:26rem)]:space-y-2",
+              discussion.stacked ? "pb-[max(1rem,env(safe-area-inset-bottom))]" : "pb-4",
+            )}
+          >
+            {discussion.stacked && videoDetails}
+            <div className="sticky top-0 z-10 flex items-center gap-2 bg-[#e8e8e0] py-2">
+              <h2 id="discussion-title" className="font-black text-[#1a1a1a]">
+                Comments
+              </h2>
+              <span className="ml-auto font-mono text-xs text-[#888]">
+                {formatTimestamp(currentTime)}
+              </span>
+            </div>
+
+            {isUserLoaded && user ? (
+              <form
+                onSubmit={handleSubmitComment}
+                className="grid grid-cols-1 items-center gap-2 [@container(max-height:26rem)]:grid-cols-[minmax(0,1fr)_auto]"
+              >
+                <label
+                  htmlFor="share-comment"
+                  className="flex items-center gap-2 text-xs text-[#666] [@container(max-height:26rem)]:sr-only"
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  Comment at {formatTimestamp(currentTime)}
+                </label>
+                <Textarea
+                  id="share-comment"
+                  value={commentText}
+                  onChange={(event) => setCommentText(event.target.value)}
+                  placeholder="Leave a comment..."
+                  className="min-h-[90px] min-w-0 max-lg:text-base [@container(max-height:26rem)]:min-h-0 [@container(max-height:26rem)]:p-2 [@container(max-height:26rem)]:leading-5"
+                />
+                <Button
+                  type="submit"
+                  className="max-w-full justify-self-start @max-xs:px-2 @max-xs:text-xs [@container(max-height:26rem)]:size-11 [@container(max-height:26rem)]:px-0"
+                  disabled={!commentText.trim() || isSubmittingComment}
+                >
+                  <Send
+                    aria-hidden="true"
+                    className="hidden [@container(max-height:26rem)]:block"
+                  />
+                  <MessageSquare className="mr-1.5 h-4 w-4 [@container(max-height:26rem)]:hidden" />
+                  <span className="[@container(max-height:26rem)]:sr-only">
+                    {isSubmittingComment ? "Posting..." : "Post comment"}
+                  </span>
+                </Button>
+                {commentError ? (
+                  <p className="col-span-full text-xs text-[#dc2626]">{commentError}</p>
+                ) : null}
+              </form>
+            ) : (
+              <Button
+                asChild
+                className="h-auto min-h-11 max-w-full text-center whitespace-normal @max-xs:px-2 @max-xs:text-xs"
+              >
+                <a href={`/sign-in?redirect_url=${encodeURIComponent(`/share/${token}`)}`}>
+                  <MessageSquare className="h-4 w-4" />
+                  Sign in to comment
+                </a>
+              </Button>
+            )}
+
+            {comments === undefined ? (
+              <p className="text-sm text-[#888]">Loading comments...</p>
+            ) : comments.length === 0 ? (
+              <p className="text-sm text-[#888]">No comments yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {comments.map((comment) => (
+                  <article key={comment._id} className="border-2 border-[#1a1a1a] bg-[#f0f0e8] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-sm font-bold wrap-anywhere text-[#1a1a1a]">
+                        {comment.userName}
+                      </div>
+                      <button
+                        type="button"
+                        className="shrink-0 font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a] max-lg:-my-2 max-lg:min-h-11 max-lg:min-w-11 max-lg:text-sm"
+                        onClick={() => seekToComment(comment.timestampSeconds)}
+                      >
+                        {formatTimestamp(comment.timestampSeconds)}
+                      </button>
+                    </div>
+                    <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#1a1a1a]">
+                      <CommentText text={comment.text} />
+                    </p>
+                    <p className="mt-1 text-[11px] text-[#888]">
+                      {formatRelativeTime(comment._creationTime)}
+                    </p>
+
+                    {comment.replies.length > 0 ? (
+                      <div className="mt-3 ml-4 space-y-2 border-l-2 border-[#1a1a1a] pl-3">
+                        {comment.replies.map((reply) => (
+                          <div key={reply._id} className="text-sm">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold wrap-anywhere text-[#1a1a1a]">
+                                {reply.userName}
+                              </span>
+                              <button
+                                type="button"
+                                className="shrink-0 font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a] max-lg:-my-2 max-lg:min-h-11 max-lg:min-w-11 max-lg:text-sm"
+                                onClick={() => seekToComment(reply.timestampSeconds)}
+                              >
+                                {formatTimestamp(reply.timestampSeconds)}
+                              </button>
+                            </div>
+                            <p className="wrap-anywhere whitespace-pre-wrap text-[#1a1a1a]">
+                              <CommentText text={reply.text} />
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+                  </article>
+                ))}
+              </div>
+            )}
+            {discussion.stacked && footer}
+          </div>
+        </DiscussionSidebar>
+      </main>
     </div>
   );
 }

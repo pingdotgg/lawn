@@ -156,7 +156,7 @@ export default function ForVideoEditors() {
       {/* Pricing Callout */}
       <section className="border-b-2 border-[#1a1a1a] bg-[#2d5a2d] px-6 py-24 text-[#f0f0e8] md:py-32">
         <div className="mx-auto max-w-5xl text-center">
-          <h2 className="mb-8 text-6xl leading-[0.85] font-black tracking-tighter uppercase md:text-8xl lg:text-9xl">
+          <h2 className="mb-8 text-5xl leading-[0.85] font-black tracking-tighter uppercase sm:text-6xl md:text-8xl lg:text-9xl">
             $5/MONTH.
             <br />
             <span className="text-[#7cb87c]">NOT PER USER.</span>
@@ -184,7 +184,7 @@ export default function ForVideoEditors() {
           </p>
           <Link
             to="/sign-up"
-            className="border-2 border-[#1a1a1a] bg-[#1a1a1a] px-12 py-6 text-2xl font-black tracking-wider text-[#f0f0e8] uppercase shadow-[12px_12px_0px_0px_var(--shadow-accent)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:border-[#2d5a2d] hover:bg-[#2d5a2d] hover:shadow-[8px_8px_0px_0px_var(--shadow-accent)]"
+            className="w-full border-2 border-[#1a1a1a] bg-[#1a1a1a] px-6 py-4 text-lg font-black tracking-wider text-[#f0f0e8] uppercase shadow-[12px_12px_0px_0px_var(--shadow-accent)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:border-[#2d5a2d] hover:bg-[#2d5a2d] hover:shadow-[8px_8px_0px_0px_var(--shadow-accent)] sm:w-auto sm:px-12 sm:py-6 sm:text-2xl"
           >
             START FREE TRIAL
           </Link>

@@ -5,6 +5,7 @@
   "packageManager": "bun@1.4.0",
   "scripts": {
     "dev": "bash scripts/dev.sh",
+    "dev:mock": "vite dev --mode mock --port 5296",
     "dev:cloud": "concurrently -k -n web,convex -c blue,magenta \"vite dev --port 5296\" \"bunx convex dev\"",
     "dev:web": "vite dev --port 5296",
     "convex:local": "bash scripts/convex-local-setup.sh",
@@ -13,7 +14,7 @@
     "start": "vite preview --port 5296",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "lint": "eslint app src convex cli --ignore-pattern 'convex/_generated/**'",
+    "lint": "eslint app src convex cli mock --ignore-pattern 'convex/_generated/**'",
     "test": "bun run test:unit && bun run test:convex",
     "test:unit": "bun test",
     "test:convex": "vitest run",

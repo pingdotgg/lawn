@@ -2,7 +2,14 @@ import { VideoEditorLayout } from "@/components/video-player/VideoEditorLayout";
 import { useConvex, useMutation, useAction } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
-import { useState, useCallback, useEffect, useRef } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useState,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -22,7 +29,11 @@ import { cn, formatDuration } from "@/lib/utils";
 import { buildCommentsCsv, buildCommentsCsvFilename } from "@/lib/commentCsv";
 import { triggerTextDownload } from "@/lib/download";
 import { useVideoPresence } from "@/lib/useVideoPresence";
-import { useSidebarCollapsed } from "@/lib/useSidebarCollapsed";
+import {
+  DiscussionSidebar,
+  DiscussionToggle,
+  useDiscussionSidebar,
+} from "@/components/comments/DiscussionSidebar";
 import { VideoWatchers } from "@/components/presence/VideoWatchers";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { UploadButton } from "@/components/upload/UploadButton";
@@ -32,11 +43,9 @@ import {
   Check,
   X,
   Link as LinkIcon,
-  MessageSquare,
+  GripVertical,
   MoreVertical,
   Download,
-  PanelRightClose,
-  PanelRightOpen,
   Layers3,
   Upload,
   Trash2,
@@ -195,7 +204,6 @@ function VersionSelector({
   canDelete,
   deletingVideoId,
   onDelete,
-  compact = false,
 }: {
   versions: Array<VideoVersion> | undefined;
   currentVideoId: Id<"videos">;
@@ -205,7 +213,6 @@ function VersionSelector({
   canDelete: boolean;
   deletingVideoId: Id<"videos"> | null;
   onDelete: (version: VideoVersion, beforeDelete: () => void) => void;
-  compact?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const lastSettledVersionsRef = useRef(versions);
@@ -231,17 +238,18 @@ function VersionSelector({
         <DropdownMenuTrigger asChild>
           <Button
             variant="outline"
-            size={compact ? "icon" : "default"}
-            className={compact ? "h-8 w-8" : undefined}
+            className="h-9 min-w-9 px-1.5 lg:h-10 lg:px-3"
             aria-label={triggerLabel}
             aria-busy={deletionPending}
           >
             {deletionPending || displayedVersions === undefined ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
-              <Layers3 className="h-4 w-4" aria-hidden="true" />
+              <Layers3 className="hidden h-4 w-4 lg:block" aria-hidden="true" />
             )}
-            {!compact && <span>v{currentVersionNumber}</span>}
+            <span className={deletionPending ? "hidden lg:inline" : undefined}>
+              v{currentVersionNumber}
+            </span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-52" aria-busy={deletionPending}>
@@ -275,6 +283,89 @@ function VersionSelector({
         </span>
       )}
     </>
+  );
+}
+
+const MIN_DISCUSSION_WIDTH = 288;
+const DEFAULT_DISCUSSION_WIDTH = 352;
+const MAX_DISCUSSION_WIDTH = 512;
+
+function DiscussionPanel({
+  discussion,
+  children,
+}: {
+  discussion: ReturnType<typeof useDiscussionSidebar>;
+  children: ReactNode;
+}) {
+  // Keep resize updates local so dragging never re-renders the player.
+  const [width, setWidth] = useState(DEFAULT_DISCUSSION_WIDTH);
+  const drag = useRef<{ pointerId: number; x: number; width: number } | null>(null);
+
+  function resize(next: number) {
+    setWidth(Math.max(MIN_DISCUSSION_WIDTH, Math.min(MAX_DISCUSSION_WIDTH, Math.round(next))));
+  }
+
+  return (
+    <DiscussionSidebar
+      discussion={discussion}
+      style={{ "--discussion-width": `${width}px` } as CSSProperties}
+      className="lg:w-(--discussion-width)"
+    >
+      <div
+        role="separator"
+        tabIndex={0}
+        aria-orientation="vertical"
+        aria-label="Resize discussion"
+        aria-controls={discussion.id}
+        aria-valuemin={MIN_DISCUSSION_WIDTH}
+        aria-valuemax={MAX_DISCUSSION_WIDTH}
+        aria-valuenow={width}
+        aria-valuetext={`${width} pixels`}
+        title="Drag or use arrow keys to resize. Double-click to reset."
+        className="group absolute inset-y-0 -left-px z-10 hidden w-6 -translate-x-1/2 cursor-col-resize touch-none items-center justify-center select-none focus-visible:outline-none lg:flex"
+        onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { pointerId: event.pointerId, x: event.clientX, width };
+        }}
+        onPointerMove={(event) => {
+          const start = drag.current;
+          if (start?.pointerId === event.pointerId) resize(start.width + start.x - event.clientX);
+        }}
+        onLostPointerCapture={() => {
+          drag.current = null;
+        }}
+        onDoubleClick={() => setWidth(DEFAULT_DISCUSSION_WIDTH)}
+        onKeyDown={(event) => {
+          const step = event.shiftKey ? 32 : 8;
+          switch (event.key) {
+            case "ArrowLeft":
+              resize(width + step);
+              break;
+            case "ArrowRight":
+              resize(width - step);
+              break;
+            case "Home":
+              setWidth(MIN_DISCUSSION_WIDTH);
+              break;
+            case "End":
+              setWidth(MAX_DISCUSSION_WIDTH);
+              break;
+            default:
+              return;
+          }
+          event.preventDefault();
+        }}
+      >
+        <GripVertical
+          aria-hidden="true"
+          className="h-11 w-4 border-2 border-(--border) bg-(--background) text-(--foreground) group-hover:border-(--accent) group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-(--accent) group-active:bg-(--surface-muted)"
+        />
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+        {children}
+      </div>
+    </DiscussionSidebar>
   );
 }
 
@@ -314,11 +405,11 @@ export default function VideoPage() {
   const [currentTime, setCurrentTime] = useState(0);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState("");
-  const [highlightedCommentId, setHighlightedCommentId] = useState<Id<"comments"> | undefined>();
+  const [highlight, setHighlight] = useState<{ id: Id<"comments"> }>();
+  const scrolledHighlight = useRef<{ highlight: typeof highlight; stacked: boolean } | null>(null);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
-  const [mobileCommentsOpen, setMobileCommentsOpen] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
-  const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
+  const discussion = useDiscussionSidebar("dashboard-discussion-sidebar");
   const [playbackSession, setPlaybackSession] = useState<MuxPlaybackRecovery | null>(null);
   const [loadingPlaybackVideoId, setLoadingPlaybackVideoId] = useState<Id<"videos"> | null>(null);
   const [playbackLoadError, setPlaybackLoadError] = useState<{
@@ -449,7 +540,7 @@ export default function VideoPage() {
   const shouldCanonicalize =
     !!context && !context.isCanonical && pathname !== context.canonicalPath;
   const prewarmTeamIntentHandlers = useRoutePrewarmIntent(() =>
-    prewarmTeam(convex, { teamSlug: resolvedTeamSlug }),
+    prewarmTeam(convex, { teamSlug: resolvedTeamSlug, teamId: context?.team._id }),
   );
   const prewarmProjectIntentHandlers = useRoutePrewarmIntent(() => {
     if (!resolvedProjectId) return;
@@ -802,10 +893,30 @@ export default function VideoPage() {
     resolvedVideoId,
   ]);
 
-  const handleMarkerClick = useCallback((comment: { _id: string }) => {
-    setHighlightedCommentId(comment._id as Id<"comments">);
-    setTimeout(() => setHighlightedCommentId(undefined), 3000);
-  }, []);
+  const { openDiscussion, open: discussionOpen, sidebarRef, stacked } = discussion;
+  const handleMarkerClick = useCallback(
+    (comment: { _id: string }) => {
+      openDiscussion();
+      setHighlight({ id: comment._id as Id<"comments"> });
+    },
+    [openDiscussion],
+  );
+
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = setTimeout(() => setHighlight(undefined), 3000);
+    return () => clearTimeout(timer);
+  }, [highlight]);
+
+  useEffect(() => {
+    if (!discussionOpen || !highlight || !commentsThreaded) return;
+    const last = scrolledHighlight.current;
+    if (last && last.highlight === highlight && last.stacked === stacked) return;
+    const target = sidebarRef.current?.querySelector("[data-highlighted]");
+    if (!target) return;
+    target.scrollIntoView({ block: "nearest" });
+    scrolledHighlight.current = { highlight, stacked };
+  }, [discussionOpen, highlight, commentsThreaded, sidebarRef, stacked]);
 
   const requestDownload = useCallback(async () => {
     if (!video || video.status !== "ready" || !resolvedVideoId) return null;
@@ -818,13 +929,10 @@ export default function VideoPage() {
     }
   }, [getDownloadUrl, video, resolvedVideoId]);
 
-  const handleTimestampClick = useCallback(
-    (time: number) => {
-      playerRef.current?.seekTo(time);
-      setHighlightedCommentId(undefined);
-    },
-    [playerRef, setHighlightedCommentId],
-  );
+  const handleTimestampClick = useCallback((time: number) => {
+    playerRef.current?.seekTo(time);
+    setHighlight(undefined);
+  }, []);
 
   const handleExportComments = useCallback(() => {
     if (!video || !commentsThreaded?.length) return;
@@ -1057,57 +1165,68 @@ export default function VideoPage() {
             href: projectPath(resolvedTeamSlug, resolvedProjectId),
             prewarmIntentHandlers: prewarmProjectIntentHandlers,
           },
-          {
-            label: isEditingTitle ? (
-              <div className="flex items-center gap-2">
-                <Input
-                  value={editedTitle}
-                  onChange={(e) => setEditedTitle(e.target.value)}
-                  className="h-8 w-40 font-mono text-base font-black tracking-tighter uppercase sm:w-64"
-                  autoFocus
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") handleSaveTitle();
-                    if (e.key === "Escape") setIsEditingTitle(false);
-                  }}
-                />
-                <Button size="icon" variant="ghost" className="h-8 w-8" onClick={handleSaveTitle}>
-                  <Check className="h-4 w-4" />
-                </Button>
+        ]}
+        pageTitle={
+          isEditingTitle ? (
+            <div className="flex min-w-0 items-center gap-1">
+              <Input
+                aria-label="Video title"
+                value={editedTitle}
+                onChange={(e) => setEditedTitle(e.target.value)}
+                className="h-8 min-w-0 flex-1 font-mono text-base font-black tracking-tighter"
+                autoFocus
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") handleSaveTitle();
+                  if (e.key === "Escape") setIsEditingTitle(false);
+                }}
+              />
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 shrink-0"
+                aria-label="Save video title"
+                onClick={handleSaveTitle}
+              >
+                <Check className="h-4 w-4" />
+              </Button>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-8 w-8 shrink-0"
+                aria-label="Cancel title edit"
+                onClick={() => setIsEditingTitle(false)}
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+          ) : (
+            <div className="flex min-w-0 items-center gap-1">
+              <ExpandableTitle
+                title={video.title}
+                className="max-h-[20dvh] w-auto overflow-x-hidden overflow-y-auto"
+              />
+              {canEdit && (
                 <Button
                   size="icon"
                   variant="ghost"
-                  className="h-8 w-8"
-                  onClick={() => setIsEditingTitle(false)}
+                  className="h-8 w-8 shrink-0"
+                  aria-label="Edit video title"
+                  onClick={startEditingTitle}
                 >
-                  <X className="h-4 w-4" />
+                  <Edit2 className="h-3 w-3" />
                 </Button>
-              </div>
-            ) : (
-              <div className="flex min-w-0 items-center gap-2">
-                <ExpandableTitle title={video.title} className="max-w-[150px] sm:max-w-[300px]" />
-                {canEdit && (
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="h-6 w-6"
-                    onClick={startEditingTitle}
-                  >
-                    <Edit2 className="h-3 w-3" />
-                  </Button>
-                )}
-                {video.status !== "ready" && (
-                  <Badge variant={video.status === "failed" ? "destructive" : "secondary"}>
-                    {video.status === "uploading" && "Uploading"}
-                    {video.status === "processing" && "Processing"}
-                    {video.status === "failed" && "Failed"}
-                  </Badge>
-                )}
-              </div>
-            ),
-          },
-        ]}
+              )}
+              {video.status !== "ready" && (
+                <Badge variant={video.status === "failed" ? "destructive" : "secondary"}>
+                  {video.status === "uploading" && "Uploading"}
+                  {video.status === "processing" && "Processing"}
+                  {video.status === "failed" && "Failed"}
+                </Badge>
+              )}
+            </div>
+          )
+        }
       >
-        {/* Desktop: inline actions */}
         <div className="hidden items-center gap-3 text-xs text-[#888] 2xl:flex">
           <span className="max-w-[100px] truncate">{video.uploaderName}</span>
           {video.duration && (
@@ -1118,7 +1237,7 @@ export default function VideoPage() {
           )}
           <VideoWatchers watchers={watchers} />
         </div>
-        <div className="ml-1 hidden flex-shrink-0 items-center gap-3 border-l-2 border-[#1a1a1a]/20 pl-3 lg:flex">
+        <div className="flex w-full items-center justify-between gap-1.5 min-[30rem]:w-auto lg:gap-3 2xl:border-l-2 2xl:border-[#1a1a1a]/20 2xl:pl-3">
           {showVersionSelector && (
             <VersionSelector
               versions={versions}
@@ -1137,7 +1256,7 @@ export default function VideoPage() {
             <UploadButton
               multiple={false}
               variant="outline"
-              className="px-3 2xl:px-5"
+              className="h-9 w-9 px-0 lg:h-10 lg:w-auto lg:px-3 2xl:px-5"
               onFilesSelected={handleNewVersionSelected}
             >
               <Upload className="h-4 w-4" />
@@ -1147,108 +1266,18 @@ export default function VideoPage() {
           <VideoWorkflowStatusControl
             status={video.workflowStatus}
             size="lg"
+            className="min-h-9"
             disabled={!canEdit}
             onChange={(workflowStatus) => {
               void handleUpdateWorkflowStatus(workflowStatus);
             }}
           />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon" aria-label="More video actions">
-                <MoreVertical className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setShareDialogOpen(true)}>
-                <LinkIcon className="mr-2 h-4 w-4" />
-                Share
-              </DropdownMenuItem>
-              <DropdownMenuItem className="xl:hidden" onSelect={() => setMobileCommentsOpen(true)}>
-                <MessageSquare className="mr-2 h-4 w-4" />
-                Comments{comments && comments.length > 0 ? ` (${comments.length})` : ""}
-              </DropdownMenuItem>
-              {canDelete && !showVersionSelector && (
-                <DropdownMenuItem
-                  className="text-[#dc2626] focus:text-[#dc2626]"
-                  disabled={deletingVideoId !== null}
-                  onSelect={() =>
-                    void handleDeleteVersion(
-                      {
-                        _id: resolvedVideoId,
-                        projectId: resolvedProjectId,
-                        versionNumber: video.versionNumber,
-                        status: video.status,
-                        isLatestVersion: video.isLatestVersion,
-                      },
-                      false,
-                    )
-                  }
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  {`Delete ${video.isLatestVersion ? "latest" : "current"} version (v${video.versionNumber})`}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            variant="outline"
-            size="icon"
-            onClick={toggleSidebarCollapsed}
-            aria-label={sidebarCollapsed ? "Show discussion sidebar" : "Hide discussion sidebar"}
-            aria-controls="dashboard-discussion-sidebar"
-            aria-expanded={!sidebarCollapsed}
-          >
-            {sidebarCollapsed ? (
-              <PanelRightOpen className="h-4 w-4" aria-hidden="true" />
-            ) : (
-              <PanelRightClose className="h-4 w-4" aria-hidden="true" />
-            )}
-          </Button>
-        </div>
-
-        {/* Compact: workflow status + consolidated menu until large screens */}
-        <div className="flex items-center gap-2 lg:hidden">
-          {showVersionSelector && (
-            <VersionSelector
-              versions={versions}
-              currentVideoId={resolvedVideoId}
-              currentVersionNumber={video.versionNumber}
-              teamSlug={resolvedTeamSlug}
-              onSelect={handleVersionSelected}
-              canDelete={canDelete}
-              deletingVideoId={deletingVideoId}
-              onDelete={(versionToDelete, beforeDelete) =>
-                void handleDeleteVersion(versionToDelete, true, beforeDelete)
-              }
-              compact
-            />
-          )}
-          <VideoWorkflowStatusControl
-            status={video.workflowStatus}
-            size="lg"
-            disabled={!canEdit}
-            onChange={(workflowStatus) => {
-              void handleUpdateWorkflowStatus(workflowStatus);
-            }}
-          />
-          {canEdit && (
-            <UploadButton
-              multiple={false}
-              variant="outline"
-              size="icon"
-              className="h-8 w-8"
-              onFilesSelected={handleNewVersionSelected}
-            >
-              <Upload className="h-4 w-4" />
-              <span className="sr-only">Upload new version</span>
-            </UploadButton>
-          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
                 variant="outline"
                 size="icon"
-                className="h-8 w-8"
+                className="h-9 w-9 lg:h-10 lg:w-10"
                 aria-label="More video actions"
               >
                 <MoreVertical className="h-4 w-4" aria-hidden="true" />
@@ -1259,10 +1288,6 @@ export default function VideoPage() {
                 <LinkIcon className="mr-2 h-4 w-4" />
                 Share
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setMobileCommentsOpen(true)}>
-                <MessageSquare className="mr-2 h-4 w-4" />
-                Comments{comments && comments.length > 0 ? ` (${comments.length})` : ""}
-              </DropdownMenuItem>
               {canDelete && !showVersionSelector && (
                 <DropdownMenuItem
                   className="text-[#dc2626] focus:text-[#dc2626]"
@@ -1286,13 +1311,12 @@ export default function VideoPage() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          <DiscussionToggle discussion={discussion} className="size-11 shrink-0 px-0 lg:size-10" />
         </div>
       </DashboardHeader>
 
-      {/* Main content - horizontal split */}
-      <div className="flex flex-1 overflow-hidden">
-        {/* Video player area — full black, Frame.io style */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-black">
+      <div className={discussion.layoutClassName}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black">
           {video.status === "processing" && isUsingOriginalFallback && activePlaybackUrl ? (
             <div className="flex flex-shrink-0 items-center gap-2 bg-[#171c17] px-4 py-2 text-sm text-[#e7ede4]">
               <span className="inline-flex h-2.5 w-2.5 animate-pulse rounded-full bg-[#7cb87c]" />
@@ -1481,107 +1505,41 @@ export default function VideoPage() {
           )}
         </div>
 
-        {/* Comments sidebar — desktop */}
-        <aside
-          id="dashboard-discussion-sidebar"
-          className={cn(
-            "hidden w-80 flex-col border-l-2 border-[#1a1a1a] bg-[#f0f0e8] transition-[margin] duration-300 motion-reduce:transition-none lg:flex xl:w-96",
-            sidebarCollapsed && "pointer-events-none -mr-80 xl:-mr-96",
-          )}
-          aria-hidden={sidebarCollapsed}
-          inert={sidebarCollapsed}
-        >
-          <div className="flex flex-shrink-0 items-center justify-between border-b border-[#1a1a1a]/10 px-5 py-4 dark:border-white/10">
-            <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-[#1a1a1a] dark:text-[#f0f0e8]">
-              Discussion
-            </h2>
-            <div className="flex items-center gap-2">
-              {comments && comments.length > 0 && (
-                <span className="rounded-full bg-[#1a1a1a]/5 px-2 py-0.5 text-[11px] font-medium text-[#888] dark:bg-white/5">
-                  {comments.length} {comments.length === 1 ? "comment" : "comments"}
-                </span>
-              )}
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 px-2 text-[10px]"
-                onClick={handleExportComments}
-                disabled={!commentsThreaded?.length}
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export CSV
-              </Button>
-            </div>
-          </div>
-          <div className="flex-1 overflow-hidden">
-            <CommentList
-              videoId={resolvedVideoId}
-              comments={commentsThreaded}
-              onTimestampClick={handleTimestampClick}
-              highlightedCommentId={highlightedCommentId}
-              canResolve={canEdit}
-            />
-          </div>
-          {canComment && (
-            <div className="flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8]">
-              <CommentInput
-                videoId={resolvedVideoId}
-                timestampSeconds={currentTime}
-                showTimestamp
-                variant="seamless"
-              />
-            </div>
-          )}
-        </aside>
-      </div>
-
-      {/* Comments overlay — mobile */}
-      {mobileCommentsOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-[#f0f0e8] lg:hidden">
-          <div className="flex flex-shrink-0 items-center justify-between border-b-2 border-[#1a1a1a] px-5 py-4">
-            <h2 className="flex items-center gap-2 text-sm font-semibold tracking-tight text-[#1a1a1a]">
+        <DiscussionPanel discussion={discussion}>
+          <div className="@container flex shrink-0 items-center justify-between gap-2 border-b border-(--border-subtle) px-3 py-1 lg:px-4 lg:py-3">
+            <h2
+              id="discussion-title"
+              className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold tracking-tight"
+            >
               Discussion
               {comments && comments.length > 0 && (
-                <span className="rounded-full bg-[#1a1a1a]/5 px-2 py-0.5 text-[11px] font-medium text-[#888]">
+                <span className="shrink-0 text-xs font-medium text-(--foreground-muted)">
                   {comments.length}
                 </span>
               )}
             </h2>
-            <div className="flex items-center gap-1">
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-8 px-2 text-[10px]"
-                onClick={handleExportComments}
-                disabled={!commentsThreaded?.length}
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export CSV
-              </Button>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-8 w-8"
-                onClick={() => setMobileCommentsOpen(false)}
-              >
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 shrink-0 px-2 text-[10px]"
+              onClick={handleExportComments}
+              disabled={!commentsThreaded?.length}
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="sr-only @min-[16rem]:not-sr-only">Export CSV</span>
+            </Button>
           </div>
-          <div className="flex-1 overflow-hidden">
+          <div className="min-h-24 flex-1 overflow-hidden">
             <CommentList
               videoId={resolvedVideoId}
               comments={commentsThreaded}
-              onTimestampClick={(time) => {
-                handleTimestampClick(time);
-                setMobileCommentsOpen(false);
-              }}
-              highlightedCommentId={highlightedCommentId}
+              onTimestampClick={handleTimestampClick}
+              highlightedCommentId={highlight?.id}
               canResolve={canEdit}
             />
           </div>
           {canComment && (
-            <div className="flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8]">
+            <div className="shrink-0 border-t-2 border-[#1a1a1a] pb-[env(safe-area-inset-bottom)] max-lg:[&_textarea]:max-h-14 max-lg:[&_textarea]:min-h-14 max-lg:[&_textarea]:py-3 max-lg:[&_textarea]:pr-14 max-lg:[&_textarea]:text-base max-lg:[&_textarea:focus]:max-h-[min(20dvh,6rem)]">
               <CommentInput
                 videoId={resolvedVideoId}
                 timestampSeconds={currentTime}
@@ -1590,8 +1548,8 @@ export default function VideoPage() {
               />
             </div>
           )}
-        </div>
-      )}
+        </DiscussionPanel>
+      </div>
 
       <ShareDialog
         videoId={resolvedVideoId}

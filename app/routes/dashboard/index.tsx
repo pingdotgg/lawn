@@ -1,11 +1,14 @@
-import { createFileRoute, Navigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useConvex } from "convex/react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Users, Plus } from "lucide-react";
 import { CreateTeamDialog } from "@/components/teams/CreateTeamDialog";
 import { teamHomePath } from "@/lib/routes";
+import { usePreloadRouteCode } from "@/lib/useRoutePrewarmIntent";
 import { useDashboardIndexData } from "./-index.data";
+import { prewarmTeam } from "./-team.data";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { pickCurrentTeam, readLastTeamSlug } from "@/lib/currentTeam";
 
@@ -13,21 +16,33 @@ export const Route = createFileRoute("/dashboard/")({
   component: DashboardPage,
 });
 
-export default function DashboardPage() {
+function DashboardPage() {
+  const convex = useConvex();
+  const navigate = useNavigate();
   const { teams } = useDashboardIndexData();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
+  const lastTeamSlug = readLastTeamSlug();
+  const currentTeam = teams && pickCurrentTeam(teams, undefined, lastTeamSlug);
+  const teamId = currentTeam?._id;
+  const teamSlug = currentTeam?.slug;
 
-  if (teams === undefined) {
+  usePreloadRouteCode("/dashboard/$teamSlug/", teams === undefined && !!lastTeamSlug);
+
+  useEffect(() => {
+    if (!teamId || !teamSlug) return;
+    prewarmTeam(convex, { teamSlug, teamId });
+    void navigate({ to: teamHomePath(teamSlug), replace: true });
+  }, [convex, navigate, teamId, teamSlug]);
+
+  if (teams === undefined || currentTeam) {
     return (
       <div className="flex h-full flex-col">
         <DashboardHeader paths={[{ label: "dashboard" }]} />
+        <p role="status" className="p-6 text-sm text-[#888]">
+          Loading workspace…
+        </p>
       </div>
     );
-  }
-
-  const currentTeam = pickCurrentTeam(teams, undefined, readLastTeamSlug());
-  if (currentTeam) {
-    return <Navigate to={teamHomePath(currentTeam.slug)} replace />;
   }
 
   return (

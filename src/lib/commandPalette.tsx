@@ -23,10 +23,12 @@ type CommandPaletteContextValue = {
   open: boolean;
   setOpen: Dispatch<SetStateAction<boolean>>;
   pageCommands: PaletteCommand[];
-  registerCommands: (commands: PaletteCommand[]) => () => void;
 };
 
+type RegisterCommands = (commands: PaletteCommand[]) => () => void;
+
 const CommandPaletteContext = createContext<CommandPaletteContextValue | null>(null);
+const RegisterCommandsContext = createContext<RegisterCommands | null>(null);
 
 export function CommandPaletteProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -50,12 +52,14 @@ export function CommandPaletteProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  const value = useMemo(
-    () => ({ open, setOpen, pageCommands: registered.flat(), registerCommands }),
-    [open, registered, registerCommands],
-  );
+  const pageCommands = useMemo(() => registered.flat(), [registered]);
+  const value = useMemo(() => ({ open, setOpen, pageCommands }), [open, pageCommands]);
 
-  return <CommandPaletteContext.Provider value={value}>{children}</CommandPaletteContext.Provider>;
+  return (
+    <RegisterCommandsContext.Provider value={registerCommands}>
+      <CommandPaletteContext.Provider value={value}>{children}</CommandPaletteContext.Provider>
+    </RegisterCommandsContext.Provider>
+  );
 }
 
 // Null outside the dashboard, where there is no palette.
@@ -66,6 +70,6 @@ export function useCommandPalette() {
 // Lets a page expose its own actions (e.g. opening a page-local dialog) in the
 // palette while it is mounted. Pass a memoized array.
 export function useRegisterPaletteCommands(commands: PaletteCommand[]) {
-  const registerCommands = useCommandPalette()?.registerCommands;
+  const registerCommands = useContext(RegisterCommandsContext);
   useEffect(() => registerCommands?.(commands), [registerCommands, commands]);
 }

@@ -50,7 +50,8 @@ export function CommentList(props: CommentListProps) {
 
   return (
     <ScrollArea className="h-full">
-      <div className="flex flex-col divide-y divide-[#1a1a1a]/10 dark:divide-white/10">
+      {/* Inline-size containment keeps long comments from widening Radix's scroll table. */}
+      <div className="@container flex flex-col divide-y divide-[#1a1a1a]/10 dark:divide-white/10">
         {comments.map((comment) => (
           <div key={comment._id} className="relative">
             <CommentItem
@@ -60,8 +61,8 @@ export function CommentList(props: CommentListProps) {
               canResolve={canResolve}
             />
             {comment.replies.length > 0 && (
-              <div className="relative space-y-4 pr-4 pb-4 pl-14">
-                <div className="absolute top-0 bottom-6 left-[1.35rem] w-px bg-[#1a1a1a]/10 dark:bg-white/10" />
+              <div className="relative space-y-4 pr-4 pb-4 pl-14 @max-xs:pr-3 @max-xs:pl-8">
+                <div className="absolute top-0 bottom-6 left-[1.35rem] w-px bg-[#1a1a1a]/10 @max-xs:left-4 dark:bg-white/10" />
                 {comment.replies.map((reply) => (
                   <CommentItem
                     key={reply._id}
