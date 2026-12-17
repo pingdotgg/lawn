@@ -461,6 +461,56 @@ export default function SharePage() {
   const video = videoData.video;
   const playerFirst = shortViewport || discussion.stacked;
 
+  const videoDetails = (
+    <>
+      {downloadError ? (
+        <div
+          role="alert"
+          className="border-2 border-[#dc2626] bg-[#dc2626]/10 px-4 py-3 text-sm text-[#7f1d1d]"
+        >
+          {downloadError}
+        </div>
+      ) : null}
+
+      <div
+        className={cn(
+          "wrap-anywhere",
+          discussion.stacked ? "space-y-1 pt-2 text-sm" : shortViewport && "order-1 px-3",
+        )}
+      >
+        {!discussion.stacked && (
+          <h1 className="text-xl font-black text-[#1a1a1a] sm:text-2xl">{video.title}</h1>
+        )}
+        {video.description && <p className="mt-1 text-[#888]">{video.description}</p>}
+        <div
+          className={cn(
+            "flex flex-wrap items-center text-[#888]",
+            discussion.stacked ? "gap-2 text-xs" : "mt-2 gap-3 text-sm sm:gap-4",
+          )}
+        >
+          {video.duration && <span className="font-mono">{formatDuration(video.duration)}</span>}
+          {comments && (
+            <span>
+              {comments.length} {comments.length === 1 ? "thread" : "threads"}
+            </span>
+          )}
+          <VideoWatchers watchers={watchers} className="ml-auto" />
+        </div>
+      </div>
+    </>
+  );
+
+  const footer = (
+    <footer className="order-last border-t-2 border-[#1a1a1a] px-6 py-4">
+      <div className="mx-auto max-w-6xl text-center text-sm text-[#888]">
+        Shared via{" "}
+        <Link to="/" preload="intent" className="font-bold text-[#1a1a1a] hover:text-[#2d5a2d]">
+          lawn
+        </Link>
+      </div>
+    </footer>
+  );
+
   return (
     <div className="flex h-dvh flex-col bg-[#f0f0e8]">
       <header className="shrink-0 border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-3 py-2 sm:px-6 lg:py-4">
@@ -472,11 +522,7 @@ export default function SharePage() {
           >
             lawn
           </Link>
-          {discussion.stacked && (
-            <span aria-hidden="true" className="min-w-0 truncate font-black">
-              {video.title}
-            </span>
-          )}
+          {discussion.stacked && <h1 className="min-w-0 truncate font-black">{video.title}</h1>}
           <Button
             variant="outline"
             size="sm"
@@ -494,34 +540,12 @@ export default function SharePage() {
       <main className={cn(discussion.layoutClassName, "mx-auto w-full max-w-6xl")}>
         <div
           className={cn(
-            "flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto sm:gap-6",
+            "flex min-h-0 min-w-0 flex-1 flex-col",
+            !discussion.stacked && "gap-4 overflow-y-auto sm:gap-6",
             !playerFirst && "p-3 sm:p-6",
           )}
         >
-          {downloadError ? (
-            <div
-              role="alert"
-              className="border-2 border-[#dc2626] bg-[#dc2626]/10 px-4 py-3 text-sm text-[#7f1d1d]"
-            >
-              {downloadError}
-            </div>
-          ) : null}
-
-          <div className={cn("wrap-anywhere", playerFirst && "order-1 px-3")}>
-            <h1 className="text-xl font-black text-[#1a1a1a] sm:text-2xl">{video.title}</h1>
-            {video.description && <p className="mt-1 text-[#888]">{video.description}</p>}
-            <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-[#888] sm:gap-4">
-              {video.duration && (
-                <span className="font-mono">{formatDuration(video.duration)}</span>
-              )}
-              {comments && (
-                <span>
-                  {comments.length} {comments.length === 1 ? "thread" : "threads"}
-                </span>
-              )}
-              <VideoWatchers watchers={watchers} className="ml-auto" />
-            </div>
-          </div>
+          {!discussion.stacked && videoDetails}
 
           <div
             ref={playerContainerRef}
@@ -579,25 +603,20 @@ export default function SharePage() {
             )}
           </div>
 
-          <footer className="order-last border-t-2 border-[#1a1a1a] px-6 py-4">
-            <div className="mx-auto max-w-6xl text-center text-sm text-[#888]">
-              Shared via{" "}
-              <Link
-                to="/"
-                preload="intent"
-                className="font-bold text-[#1a1a1a] hover:text-[#2d5a2d]"
-              >
-                lawn
-              </Link>
-            </div>
-          </footer>
+          {!discussion.stacked && footer}
         </div>
 
         <DiscussionSidebar
           discussion={discussion}
           className="[container-type:size] overflow-y-auto bg-[#e8e8e0] lg:w-80 xl:w-96"
         >
-          <div className="space-y-4 px-3 pb-4 @xs:px-4 [@container(max-height:26rem)]:space-y-2">
+          <div
+            className={cn(
+              "space-y-4 px-3 @xs:px-4 [@container(max-height:26rem)]:space-y-2",
+              discussion.stacked ? "pb-[max(1rem,env(safe-area-inset-bottom))]" : "pb-4",
+            )}
+          >
+            {discussion.stacked && videoDetails}
             <div className="sticky top-0 z-10 flex items-center gap-2 bg-[#e8e8e0] py-2">
               <h2 id="discussion-title" className="font-black text-[#1a1a1a]">
                 Comments
@@ -710,6 +729,7 @@ export default function SharePage() {
                 ))}
               </div>
             )}
+            {discussion.stacked && footer}
           </div>
         </DiscussionSidebar>
       </main>
