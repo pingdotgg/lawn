@@ -1,9 +1,7 @@
 import { useAuth } from "@clerk/tanstack-react-start";
 import { useConvex, useConvexAuth, useQuery } from "convex/react";
 import {
-  lazy,
   memo,
-  Suspense,
   useCallback,
   useEffect,
   useMemo,
@@ -33,27 +31,55 @@ import { prewarmVideo } from "./-video.data";
 import { resolveDashboardAccess } from "@/lib/dashboardAccess";
 import { CommandPaletteProvider, useCommandPalette } from "@/lib/commandPalette";
 
-const CommandPalette = lazy(() => import("./-commandPalette"));
+type PaletteModule = typeof import("./-commandPalette");
 
-function DeferredCommandPalette(props: ComponentProps<typeof CommandPalette>) {
-  const open = useCommandPalette()?.open;
+function DeferredCommandPalette(props: ComponentProps<PaletteModule["default"]>) {
+  const palette = useCommandPalette();
+  const [loaded, setLoaded] = useState<PaletteModule>();
+
   // Keep the file input mounted after close so Upload can receive the file picker result.
-  const [hasOpened, setHasOpened] = useState(false);
-  if (open && !hasOpened) setHasOpened(true);
-  if (!hasOpened) return null;
+  const CommandPalette = loaded?.default;
+  if (CommandPalette) return <CommandPalette {...props} />;
+  if (!palette?.open) return null;
+  return <SearchLoader onLoad={setLoaded} setOpen={palette.setOpen} />;
+}
+
+function SearchLoader({
+  onLoad,
+  setOpen,
+}: {
+  onLoad: (module: PaletteModule) => void;
+  setOpen: (open: boolean) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    void import("./-commandPalette").then(onLoad, () => setFailed(true));
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [onLoad, setOpen]);
 
   return (
-    <Suspense
-      fallback={
-        open && (
-          <p role="status" className="fixed top-16 right-4 bg-[#f0f0e8] px-3 py-2 text-sm">
-            Loading search…
-          </p>
-        )
-      }
-    >
-      <CommandPalette {...props} />
-    </Suspense>
+    <div className="fixed top-16 right-4 z-50 flex gap-3 bg-[#f0f0e8] px-3 py-2 text-sm">
+      {failed ? (
+        <>
+          <p role="alert">Couldn’t load search.</p>
+          <button type="button" className="underline" onClick={() => window.location.reload()}>
+            Reload page
+          </button>
+        </>
+      ) : (
+        <p role="status">Loading search…</p>
+      )}
+      <button type="button" className="underline" onClick={() => setOpen(false)}>
+        Dismiss
+      </button>
+    </div>
   );
 }
 

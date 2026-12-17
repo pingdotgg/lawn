@@ -219,6 +219,9 @@ export default function TeamPage() {
                   <Folder className="h-6 w-6 text-[#888]" />
                 </div>
                 <CardTitle className="text-lg">No projects yet</CardTitle>
+                {canMoveProject && billing === undefined && (
+                  <CardDescription role="status">Checking subscription…</CardDescription>
+                )}
                 {canCreateProject && (
                   <CardDescription>
                     Create your first project to start uploading videos.
