@@ -3,6 +3,7 @@ import viteReact from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { defineConfig, type UserConfig } from "vite";
 import tsconfigPaths from "vite-tsconfig-paths";
+import { staticMarketingPaths } from "./app/marketing";
 
 const app: UserConfig = {
   // TanStack Start keeps framework-dependent packages like
@@ -37,14 +38,7 @@ const app: UserConfig = {
         autoStaticPathsDiscovery: false,
         crawlLinks: false,
       },
-      pages: [
-        { path: "/" },
-        { path: "/compare/frameio" },
-        { path: "/compare/wipster" },
-        { path: "/for/video-editors" },
-        { path: "/for/agencies" },
-        { path: "/pricing" },
-      ],
+      pages: staticMarketingPaths.map((path) => ({ path })),
     }),
     viteReact(),
   ],

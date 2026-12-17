@@ -1,7 +1,16 @@
-import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
+import {
+  Asset,
+  HeadContent,
+  Outlet,
+  Scripts,
+  createRootRoute,
+  useRouter,
+  useTags,
+} from "@tanstack/react-router";
 import type { ReactNode } from "react";
 
 import { NotFound } from "@/components/ui/NotFound";
+import { staticMarketingPaths } from "../marketing";
 import appCss from "../app.css?url";
 import geistCss from "@fontsource-variable/geist/index.css?url";
 import geistMonoCss from "@fontsource-variable/geist-mono/index.css?url";
@@ -62,7 +71,23 @@ function RootComponent() {
   );
 }
 
+function StaticMarketingHead() {
+  const tags = useTags();
+  return tags.map((tag) => {
+    if (tag.tag === "link" && (tag.attrs?.rel === "modulepreload" || tag.attrs?.as === "script")) {
+      return null;
+    }
+    return <Asset {...tag} key={JSON.stringify(tag)} />;
+  });
+}
+
 function RootDocument({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const staticMarketing =
+    import.meta.env.PROD &&
+    import.meta.env.SSR &&
+    staticMarketingPaths.includes(router.state.location.pathname);
+
   const themeInitScript = `
     (() => {
       try {
@@ -81,13 +106,11 @@ function RootDocument({ children }: { children: ReactNode }) {
 
   return (
     <html lang="en" className="h-full" suppressHydrationWarning>
-      <head>
-        <HeadContent />
-      </head>
+      <head>{staticMarketing ? <StaticMarketingHead /> : <HeadContent />}</head>
       <body className="h-full antialiased" suppressHydrationWarning>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         {children}
-        <Scripts />
+        {!staticMarketing && <Scripts />}
       </body>
     </html>
   );
