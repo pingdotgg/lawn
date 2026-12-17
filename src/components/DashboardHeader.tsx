@@ -112,6 +112,7 @@ function BreadcrumbSegment({
       {path.href ? (
         <Link
           to={path.href}
+          title={typeof path.label === "string" ? path.label : undefined}
           preload="intent"
           className={cn(
             "mr-2 truncate transition-colors hover:text-[#2d5a2d]",
@@ -137,9 +138,11 @@ function BreadcrumbSegment({
 export function DashboardHeader({
   children,
   paths = [],
+  pageTitle,
 }: {
   children?: React.ReactNode;
   paths?: PathSegment[];
+  pageTitle?: React.ReactNode;
 }) {
   const convex = useConvex();
   const prewarmHomeIntentHandlers = useRoutePrewarmIntent(() => prewarmDashboardIndex(convex));
@@ -151,9 +154,19 @@ export function DashboardHeader({
   const current = rest.at(-1);
 
   return (
-    <header className="grid flex-shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto_auto]">
+    <header
+      className={cn(
+        "grid shrink-0 grid-cols-[minmax(0,1fr)_auto] items-center border-b-2 border-[#1a1a1a] bg-[#f0f0e8] lg:grid-cols-[minmax(0,1fr)_auto_auto]",
+        pageTitle ? "gap-x-2 px-3 pb-2 sm:px-4 lg:px-6 lg:py-1" : "px-4 sm:px-6",
+      )}
+    >
       {/* Breadcrumb */}
-      <div className="flex min-h-11 min-w-0 items-center overflow-hidden text-xl font-black tracking-tighter text-[#1a1a1a] sm:min-h-14">
+      <div
+        className={cn(
+          "flex min-w-0 items-center overflow-hidden font-black tracking-tighter text-[#1a1a1a]",
+          pageTitle ? "min-h-11 text-sm lg:min-h-7" : "min-h-11 text-xl sm:min-h-14",
+        )}
+      >
         <Link
           to="/dashboard"
           preload="intent"
@@ -171,7 +184,13 @@ export function DashboardHeader({
             hideSeparatorOnPhone={onTeamRoute}
             // Capped instead of flex-shrunk so it never picks up a stray sub-pixel
             // ellipsis; when it is the only crumb it is the current one and shrinks.
-            className={current ? "max-w-32 shrink-0 sm:max-w-52" : "shrink"}
+            className={
+              pageTitle
+                ? "max-w-[45%] shrink-0"
+                : current
+                  ? "max-w-32 shrink-0 sm:max-w-52"
+                  : "shrink"
+            }
           />
         )}
         {first && <TeamSwitcher />}
@@ -190,8 +209,21 @@ export function DashboardHeader({
         {current && <BreadcrumbSegment path={current} className="shrink" />}
       </div>
 
+      {pageTitle && (
+        <div className="col-span-full row-start-2 min-w-0 text-base font-black tracking-tighter min-[30rem]:col-span-1 lg:text-lg">
+          {pageTitle}
+        </div>
+      )}
+
       {/* User controls — pinned top-right */}
-      <div className="col-start-2 row-start-1 flex h-8 items-center gap-4 border-l-2 border-[#1a1a1a]/10 pl-4 lg:col-start-3">
+      <div
+        className={cn(
+          "col-start-2 row-start-1 flex h-8 items-center border-l-2 border-[#1a1a1a]/10 lg:col-start-3",
+          pageTitle
+            ? "gap-2 justify-self-end pl-2 lg:row-span-2 lg:row-start-1 lg:pl-4"
+            : "gap-4 pl-4",
+        )}
+      >
         <SearchButton />
         <ThemeToggleButton />
         <UserButton
@@ -223,9 +255,15 @@ export function DashboardHeader({
         </UserButton>
       </div>
 
-      {/* Children — own row below lg so the breadcrumb keeps its width, middle column on desktop */}
       {children && (
-        <div className="scrollbar-hidden col-span-full flex min-w-0 items-center gap-2 overflow-x-auto pb-2 sm:gap-3 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:h-14 lg:px-4 lg:pb-0 [&>*]:shrink-0 lg:[&>*:first-child]:ml-auto">
+        <div
+          className={cn(
+            "col-span-full flex min-w-0 items-center gap-2 sm:gap-3 [&>*]:shrink-0",
+            pageTitle
+              ? "mt-1 justify-between min-[30rem]:col-span-1 min-[30rem]:col-start-2 min-[30rem]:row-start-2 min-[30rem]:mt-0 lg:row-span-2 lg:row-start-1 lg:pr-3"
+              : "scrollbar-hidden overflow-x-auto pb-2 lg:col-span-1 lg:col-start-2 lg:row-start-1 lg:h-14 lg:px-4 lg:pb-0 lg:[&>*:first-child]:ml-auto",
+          )}
+        >
           {children}
         </div>
       )}

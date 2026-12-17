@@ -72,6 +72,7 @@ export default function SharePage() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const playerRef = useRef<VideoPlayerHandle | null>(null);
+  const playerContainerRef = useRef<HTMLDivElement>(null);
   const grantRequestIdRef = useRef(0);
   const activeGrantRequestRef = useRef<GrantRequest | null>(null);
   const isRequestingGrant = grantRequest?.shareToken === token;
@@ -275,6 +276,13 @@ export default function SharePage() {
     return markers;
   }, [comments]);
 
+  function seekToComment(timestampSeconds: number) {
+    playerRef.current?.seekTo(timestampSeconds, { play: true });
+    if (window.matchMedia("(width < 64rem)").matches) {
+      playerContainerRef.current?.scrollIntoView({ block: "nearest" });
+    }
+  }
+
   const handleSubmitComment = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!grantToken || !commentText.trim() || isSubmittingComment) return;
@@ -440,18 +448,19 @@ export default function SharePage() {
 
   return (
     <div className="min-h-screen bg-[#f0f0e8]">
-      <header className="border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-6 py-4">
+      <header className="border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-3 py-2 sm:px-6 sm:py-4">
         <div className="mx-auto flex max-w-6xl items-center justify-between">
           <Link
             preload="intent"
             to="/"
-            className="flex items-center gap-2 text-sm font-bold text-[#888] hover:text-[#1a1a1a]"
+            className="flex items-center gap-2 text-sm font-bold text-[#888] hover:text-[#1a1a1a] max-sm:min-h-11 max-sm:min-w-11"
           >
             lawn
           </Link>
           <Button
             variant="outline"
             size="sm"
+            className="max-sm:h-11"
             onClick={() => void handleDownload()}
             disabled={!grantToken || isDownloading}
           >
@@ -461,7 +470,7 @@ export default function SharePage() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl space-y-6 p-6">
+      <main className="mx-auto max-w-6xl space-y-4 p-3 sm:space-y-6 sm:p-6">
         {downloadError ? (
           <div
             role="alert"
@@ -471,17 +480,24 @@ export default function SharePage() {
           </div>
         ) : null}
 
-        <div>
-          <h1 className="text-2xl font-black text-[#1a1a1a]">{video.title}</h1>
+        <div className="wrap-anywhere">
+          <h1 className="text-xl font-black text-[#1a1a1a] sm:text-2xl">{video.title}</h1>
           {video.description && <p className="mt-1 text-[#888]">{video.description}</p>}
-          <div className="mt-2 flex items-center gap-4 text-sm text-[#888]">
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-[#888] sm:gap-4">
             {video.duration && <span className="font-mono">{formatDuration(video.duration)}</span>}
-            {comments && <span>{comments.length} threads</span>}
+            {comments && (
+              <span>
+                {comments.length} {comments.length === 1 ? "thread" : "threads"}
+              </span>
+            )}
             <VideoWatchers watchers={watchers} className="ml-auto" />
           </div>
         </div>
 
-        <div className="overflow-hidden border-2 border-[#1a1a1a]">
+        <div
+          ref={playerContainerRef}
+          className="overflow-hidden border-y-2 border-[#1a1a1a] max-sm:-mx-3 sm:border-x-2"
+        >
           {playbackSource ? (
             <>
               {isLoadingPlayback || activePlaybackError ? (
@@ -546,7 +562,7 @@ export default function SharePage() {
                 value={commentText}
                 onChange={(event) => setCommentText(event.target.value)}
                 placeholder="Leave a comment..."
-                className="min-h-[90px]"
+                className="min-h-[90px] max-lg:text-base"
               />
               {commentError ? <p className="text-xs text-[#dc2626]">{commentError}</p> : null}
               <Button type="submit" disabled={!commentText.trim() || isSubmittingComment}>
@@ -575,13 +591,13 @@ export default function SharePage() {
               {comments.map((comment) => (
                 <article key={comment._id} className="border-2 border-[#1a1a1a] bg-[#f0f0e8] p-3">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="text-sm font-bold text-[#1a1a1a]">{comment.userName}</div>
+                    <div className="text-sm font-bold wrap-anywhere text-[#1a1a1a]">
+                      {comment.userName}
+                    </div>
                     <button
                       type="button"
-                      className="font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a]"
-                      onClick={() =>
-                        playerRef.current?.seekTo(comment.timestampSeconds, { play: true })
-                      }
+                      className="shrink-0 font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a] max-lg:-my-2 max-lg:min-h-11 max-lg:min-w-11 max-lg:text-sm"
+                      onClick={() => seekToComment(comment.timestampSeconds)}
                     >
                       {formatTimestamp(comment.timestampSeconds)}
                     </button>
@@ -598,13 +614,13 @@ export default function SharePage() {
                       {comment.replies.map((reply) => (
                         <div key={reply._id} className="text-sm">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-[#1a1a1a]">{reply.userName}</span>
+                            <span className="font-bold wrap-anywhere text-[#1a1a1a]">
+                              {reply.userName}
+                            </span>
                             <button
                               type="button"
-                              className="font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a]"
-                              onClick={() =>
-                                playerRef.current?.seekTo(reply.timestampSeconds, { play: true })
-                              }
+                              className="shrink-0 font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a] max-lg:-my-2 max-lg:min-h-11 max-lg:min-w-11 max-lg:text-sm"
+                              onClick={() => seekToComment(reply.timestampSeconds)}
                             >
                               {formatTimestamp(reply.timestampSeconds)}
                             </button>

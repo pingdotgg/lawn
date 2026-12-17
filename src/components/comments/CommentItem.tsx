@@ -70,23 +70,23 @@ export function CommentItem({
     <div
       className={cn(
         "group relative transition-all",
-        isReply ? "py-2" : "p-4",
+        isReply ? "py-2" : "p-4 @max-xs:p-3",
         isHighlighted ? "bg-[#2d5a2d]/10" : "hover:bg-[#1a1a1a]/5",
         comment.resolved && "opacity-50",
       )}
     >
-      <div className="flex items-start gap-3">
-        <Avatar className="h-9 w-9 shadow-sm">
+      <div className="flex items-start gap-3 @max-xs:gap-2">
+        <Avatar className="h-9 w-9 shadow-sm @max-xs:h-7 @max-xs:w-7">
           <AvatarImage src={comment.userAvatarUrl} />
           <AvatarFallback className="text-[10px]">{getInitials(comment.userName)}</AvatarFallback>
         </Avatar>
         <div className="min-w-0 flex-1">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               <span className="truncate text-sm font-bold text-[#1a1a1a]">{comment.userName}</span>
               <button
                 onClick={() => onTimestampClick(comment.timestampSeconds)}
-                className="shrink-0 font-mono text-xs font-bold text-[#2d5a2d] hover:text-[#1a1a1a]"
+                className="shrink-0 font-mono text-xs font-bold text-[#2d5a2d] hover:text-[#1a1a1a] @max-xs:min-h-6"
               >
                 {formatTimestamp(comment.timestampSeconds)}
               </button>
@@ -98,7 +98,12 @@ export function CommentItem({
             </div>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label={isReply ? "Reply actions" : "Comment actions"}
+                  className="h-6 w-6 shrink-0 @max-xs:h-8 @max-xs:w-8"
+                >
                   <MoreVertical className="h-3 w-3" />
                 </Button>
               </DropdownMenuTrigger>
@@ -125,7 +130,7 @@ export function CommentItem({
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
-          <p className="mt-1 text-sm break-words whitespace-pre-wrap text-[#1a1a1a]">
+          <p className="mt-1 text-sm wrap-anywhere whitespace-pre-wrap text-[#1a1a1a]">
             <CommentText text={comment.text} />
           </p>
           <p className="mt-1 text-[11px] text-[#888]">
@@ -135,7 +140,7 @@ export function CommentItem({
       </div>
 
       {isReplying && (
-        <div className="mt-3 ml-10">
+        <div className="mt-3 ml-10 @max-xs:ml-0">
           <CommentInput
             videoId={comment.videoId}
             timestampSeconds={comment.timestampSeconds}

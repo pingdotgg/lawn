@@ -11,6 +11,7 @@ import {
   useImperativeHandle,
 } from "react";
 import { createShuttleController, bindPlaybackShortcuts, type PlaybackAction } from "./shuttle";
+import { usePlayerFullscreen } from "./usePlayerFullscreen";
 import type Hls from "hls.js";
 import {
   Play,
@@ -147,6 +148,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const videoRef = useRef<HTMLVideoElement>(null);
   const shuttleRef = useRef<ReturnType<typeof createShuttleController> | null>(null);
   const hlsRef = useRef<Hls | null>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
 
   const [duration, setDuration] = useState(0);
@@ -159,7 +161,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const [volume, setVolume] = useState(1);
   const [isMuted, setIsMuted] = useState(false);
   const [playbackRate, setPlaybackRate] = useState(1);
-  const [isFullscreen, setIsFullscreen] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubTime, setScrubTime] = useState(0);
   const [isDownloading, setIsDownloading] = useState(false);
@@ -169,6 +170,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const [qualityOptions, setQualityOptions] = useState<QualityLevelOption[]>([]);
   const [selectedQualityLevel, setSelectedQualityLevel] = useState<number>(AUTO_QUALITY_LEVEL);
 
+  const revealOnTapRef = useRef(false);
   const hideControlsTimeoutRef = useRef<number | null>(null);
   const wasPlayingBeforeScrubRef = useRef(false);
   const scrubTimeRef = useRef(0);
@@ -277,6 +279,8 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
     showControls();
 
+    // The HLS module can still be loading when the first tap arrives.
+    resumePlaybackOnSourceChangeRef.current = !video.src && video.paused;
     shuttleRef.current?.toggle();
   }, [showControls]);
 
@@ -321,22 +325,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     shuttleRef.current?.setRate(nextRate);
   }, [showControls]);
 
-  const toggleFullscreen = useCallback(async () => {
-    const target = controlsBelow ? wrapperRef.current : containerRef.current;
-    if (!target) return;
-
-    showControls();
-
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
-        await target.requestFullscreen();
-      }
-    } catch {
-      // Fullscreen can fail in some embedded contexts; ignore gracefully.
-    }
-  }, [controlsBelow, showControls]);
+  const { isFullscreen, isViewport, toggleFullscreen } = usePlayerFullscreen(
+    wrapperRef,
+    videoRef,
+    showControls,
+  );
 
   const runShortcut = useEffectEvent((action: PlaybackAction) => {
     showControls();
@@ -478,6 +471,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
       wasPlayingBeforeScrubRef.current = shuttleRef.current?.playing ?? !video.paused;
       shuttleRef.current?.pause();
+      isScrubbingRef.current = true;
       setIsScrubbing(true);
 
       const nextTime = getTimeFromClientX(clientX);
@@ -503,12 +497,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
   const endScrub = useCallback(() => {
     const video = videoRef.current;
-    if (!video || !duration) return;
+    if (!video || !isScrubbingRef.current) return;
+    isScrubbingRef.current = false;
+    setIsScrubbing(false);
+    if (!duration) return;
 
     const finalTime = clamp(scrubTimeRef.current, 0, duration);
     video.currentTime = finalTime;
     setCurrentTime(finalTime);
-    setIsScrubbing(false);
 
     if (wasPlayingBeforeScrubRef.current) {
       shuttleRef.current?.play();
@@ -518,10 +514,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
-
-  useEffect(() => {
-    isScrubbingRef.current = isScrubbing;
-  }, [isScrubbing]);
 
   useEffect(() => {
     return () => {
@@ -854,7 +846,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
     attachSource().catch(() => {
       // If HLS import fails, fall back to setting the src directly.
-      video.src = src;
+      if (!cancelled) video.src = src;
     });
 
     return () => {
@@ -899,31 +891,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       video.load();
     };
   }, [src, sourceRevision, initialTime, showControls, updateBuffered]);
-
-  useEffect(() => {
-    const handleFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
-    };
-    document.addEventListener("fullscreenchange", handleFullscreenChange);
-    return () => {
-      document.removeEventListener("fullscreenchange", handleFullscreenChange);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isScrubbing) return;
-
-    const handleMove = (e: PointerEvent) => updateScrub(e.clientX);
-    const handleUp = () => endScrub();
-
-    window.addEventListener("pointermove", handleMove);
-    window.addEventListener("pointerup", handleUp, { once: true });
-
-    return () => {
-      window.removeEventListener("pointermove", handleMove);
-      window.removeEventListener("pointerup", handleUp);
-    };
-  }, [endScrub, isScrubbing, updateScrub]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -979,75 +946,92 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   ]);
   const hasManualQualityOptions = isHls && qualityOptions.length > 0;
   const isExternalControls = controlsBelow && !isFullscreen;
+  const showOverlay = controlsVisible || !isPlaying || qualityMenuOpen || isScrubbing;
+  const timeLabel = `${formatDuration(displayTime)} / ${formatDuration(duration || 0)}`;
 
   // ── Controls content (timeline + buttons) ─────────────────────────
   // Rendered either as an overlay inside the video frame or below it.
   const controlsContent = (
     <>
       {/* Timeline */}
-      <div
-        ref={trackRef}
-        className="relative mb-3 h-3 w-full cursor-pointer rounded-full border border-white/10 bg-white/10"
-        onPointerDown={(e) => {
-          e.preventDefault();
-          showControls();
-          startScrub(e.clientX);
-        }}
-      >
+      <div className="flex items-center gap-4">
         <div
-          className="absolute inset-y-0 left-0 rounded-full bg-white/20"
-          style={{ width: `${bufferedPercent * 100}%` }}
-        />
-        <div
-          className="absolute inset-y-0 left-0 rounded-full bg-[color:var(--accent)]"
-          style={{ width: `${playedPercent * 100}%` }}
-        />
-
-        {/* Comment markers */}
-        {groupedMarkers.map((marker) => {
-          const isResolved = marker.comment.resolved;
-          const isActive = Math.abs(displayTime - marker.comment.timestampSeconds) < 1.5;
-          return (
-            <button
-              key={marker.comment._id}
-              type="button"
-              className={cn(
-                "absolute top-1/2 z-10 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/40 shadow",
-                isResolved ? "bg-green-400" : "bg-orange-400",
-                isActive && "ring-2 ring-white/60",
-              )}
-              style={{ left: `${marker.position}%` }}
-              onPointerDown={(e) => {
-                e.stopPropagation();
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                applyTime(marker.comment.timestampSeconds);
-                onMarkerClick?.(marker.comment);
-                showControls();
-              }}
-              aria-label={`Jump to comment at ${formatTimestamp(marker.comment.timestampSeconds)}`}
-              title={`Comment at ${formatTimestamp(marker.comment.timestampSeconds)}`}
+          ref={trackRef}
+          className="relative flex h-9 min-w-0 flex-1 cursor-pointer touch-none items-center select-none"
+          onPointerDown={(e) => {
+            if (!e.isPrimary || e.button !== 0 || !duration) return;
+            e.preventDefault();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            showControls();
+            startScrub(e.clientX);
+          }}
+          onPointerMove={(e) => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) updateScrub(e.clientX);
+          }}
+          onLostPointerCapture={(event) => {
+            if (event.target === event.currentTarget) endScrub();
+          }}
+        >
+          <div className="relative h-3 w-full rounded-full border border-white/10 bg-white/10">
+            <div
+              className="absolute inset-y-0 left-0 rounded-full bg-white/20"
+              style={{ width: `${bufferedPercent * 100}%` }}
             />
-          );
-        })}
+            <div
+              className="absolute inset-y-0 left-0 rounded-full bg-[color:var(--accent)]"
+              style={{ width: `${playedPercent * 100}%` }}
+            />
 
-        {/* Scrubber */}
-        <div
-          className="absolute top-1/2 z-20 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/30 bg-white shadow"
-          style={{ left: `${playedPercent * 100}%` }}
-        />
+            {/* Comment markers */}
+            {groupedMarkers.map((marker) => {
+              const isResolved = marker.comment.resolved;
+              const isActive = Math.abs(displayTime - marker.comment.timestampSeconds) < 1.5;
+              return (
+                <button
+                  key={marker.comment._id}
+                  type="button"
+                  className={cn(
+                    "absolute top-1/2 z-10 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border border-black/40 shadow",
+                    isResolved ? "bg-green-400" : "bg-orange-400",
+                    isActive && "ring-2 ring-white/60",
+                  )}
+                  style={{ left: `${marker.position}%` }}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    applyTime(marker.comment.timestampSeconds);
+                    onMarkerClick?.(marker.comment);
+                    showControls();
+                  }}
+                  aria-label={`Jump to comment at ${formatTimestamp(marker.comment.timestampSeconds)}`}
+                  title={`Comment at ${formatTimestamp(marker.comment.timestampSeconds)}`}
+                />
+              );
+            })}
+
+            {/* Scrubber */}
+            <div
+              className="absolute top-1/2 z-20 h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full border border-white/30 bg-white shadow"
+              style={{ left: `${playedPercent * 100}%` }}
+            />
+          </div>
+        </div>
+        <span className="font-mono text-[11px] whitespace-nowrap text-white/90 @lg:hidden">
+          {timeLabel}
+        </span>
       </div>
 
       {/* Control row */}
-      <div className="flex flex-wrap items-center gap-2 text-white">
+      <div className="relative flex flex-wrap items-center justify-between gap-0.5 text-white @lg:justify-start @lg:gap-2">
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             togglePlay();
           }}
-          className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/10 transition hover:border-white/25 hover:bg-white/20"
+          className="inline-flex size-10 items-center justify-center rounded-full border border-white/15 bg-white/10 transition hover:border-white/25 hover:bg-white/20 @lg:size-9 pointer-coarse:size-10"
           aria-label={isPlaying ? "Pause" : "Play"}
           title={isPlaying ? "Pause (Space)" : "Play (Space)"}
           aria-keyshortcuts="Space"
@@ -1055,14 +1039,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="ml-0.5 h-4 w-4" />}
         </button>
 
-        <div className="hidden items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2 py-1 sm:flex">
+        <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 @2xl:px-2 @2xl:py-1">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               toggleMute();
             }}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-full text-white/90 transition hover:bg-white/10"
+            className="inline-flex size-[38px] items-center justify-center rounded-full text-white/90 transition hover:bg-white/10 @lg:size-[34px] @2xl:size-7 pointer-coarse:size-[38px]"
             aria-label={isMuted ? "Unmute" : "Mute"}
           >
             {isMuted || volume === 0 ? (
@@ -1082,24 +1066,22 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               e.stopPropagation();
               setVideoVolume(Number(e.target.value));
             }}
-            className="h-1 w-24 cursor-pointer accent-[color:var(--accent)]"
+            className="hidden h-1 w-16 cursor-pointer accent-[color:var(--accent)] @2xl:block @4xl:w-24"
           />
         </div>
 
-        <div className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/90">
-          <span className="font-mono">
-            {formatDuration(displayTime)} / {formatDuration(duration || 0)}
-          </span>
+        <div className="hidden rounded-full border border-white/10 bg-white/5 px-3 py-1 font-mono text-xs whitespace-nowrap text-white/90 @lg:block">
+          {timeLabel}
         </div>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="contents @lg:ml-auto @lg:flex @lg:items-center @lg:gap-2">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               handleSeekBy(-10);
             }}
-            className="hidden h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/5 transition hover:border-white/25 hover:bg-white/15 sm:inline-flex"
+            className="hidden size-9 items-center justify-center rounded-full border border-white/10 bg-white/5 transition hover:border-white/25 hover:bg-white/15 @2xl:inline-flex pointer-coarse:size-10"
             aria-label="Rewind 10 seconds"
             title="Rewind 10 seconds"
           >
@@ -1112,7 +1094,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               e.stopPropagation();
               handleSeekBy(10);
             }}
-            className="hidden h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/5 transition hover:border-white/25 hover:bg-white/15 sm:inline-flex"
+            className="hidden size-9 items-center justify-center rounded-full border border-white/10 bg-white/5 transition hover:border-white/25 hover:bg-white/15 @2xl:inline-flex pointer-coarse:size-10"
             aria-label="Forward 10 seconds"
             title="Forward 10 seconds"
           >
@@ -1125,14 +1107,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               e.stopPropagation();
               cyclePlaybackRate();
             }}
-            className="inline-flex h-9 min-w-[56px] items-center justify-center rounded-full border border-white/10 bg-white/5 px-3 text-xs font-medium text-white/95 transition hover:border-white/25 hover:bg-white/15"
+            className="inline-flex h-10 min-w-12 items-center justify-center rounded-full border border-white/10 bg-white/5 px-1 text-xs font-medium text-white/95 transition hover:border-white/25 hover:bg-white/15 @lg:h-9 @lg:min-w-14 @lg:px-3 pointer-coarse:h-10"
             aria-label={`Playback speed ${playbackRate}x`}
             title="Change playback speed"
           >
             {playbackRate}x
           </button>
 
-          <div className="relative">
+          <div className="@lg:relative">
             <button
               type="button"
               onClick={(e) => {
@@ -1140,18 +1122,19 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
                 showControls();
                 setQualityMenuOpen((c) => !c);
               }}
-              className="inline-flex h-9 min-w-[108px] items-center justify-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 text-xs font-medium text-white/95 transition hover:border-white/25 hover:bg-white/15"
+              className="inline-flex size-10 items-center justify-center gap-1.5 rounded-full border border-white/10 bg-white/5 text-xs font-medium text-white/95 transition hover:border-white/25 hover:bg-white/15 @lg:size-9 @3xl:w-auto @3xl:min-w-[108px] @3xl:px-3 pointer-coarse:h-10"
               aria-label={`Quality ${qualityLabel}`}
+              aria-expanded={qualityMenuOpen}
               title="Quality settings"
             >
               <Settings2 className="h-3.5 w-3.5" />
-              {qualityLabel}
-              <ChevronDown className="h-3.5 w-3.5" />
+              <span className="hidden max-w-24 truncate @3xl:inline">{qualityLabel}</span>
+              <ChevronDown className="hidden h-3.5 w-3.5 @3xl:block" />
             </button>
 
             {qualityMenuOpen && (
               <div
-                className="absolute right-0 bottom-11 z-30 min-w-[170px] rounded-lg border border-white/10 bg-black/90 p-1.5 text-sm text-white shadow-2xl backdrop-blur"
+                className="absolute right-0 bottom-12 z-30 max-h-[min(15rem,50dvh)] min-w-[170px] overflow-y-auto overscroll-contain rounded-lg border border-white/10 bg-black/90 p-1.5 text-sm text-white shadow-2xl backdrop-blur"
                 onClick={(e) => e.stopPropagation()}
               >
                 {hasExternalQualityOptions ? (
@@ -1214,12 +1197,12 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
                 void handleDownload();
               }}
               disabled={isDownloading}
-              className="inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 text-xs font-medium text-white transition hover:border-white/25 hover:bg-white/20 disabled:opacity-60 sm:px-3"
+              className="inline-flex size-10 items-center justify-center gap-1.5 rounded-full border border-white/15 bg-white/10 text-xs font-medium text-white transition hover:border-white/25 hover:bg-white/20 disabled:opacity-60 @lg:size-9 @5xl:w-auto @5xl:px-3 pointer-coarse:h-10"
               aria-label="Download video"
               title="Download video"
             >
               <Download className="h-3.5 w-3.5 flex-shrink-0" />
-              <span className="hidden sm:inline">
+              <span className="hidden @5xl:inline">
                 {isDownloading ? "Preparing..." : "Download"}
               </span>
             </button>
@@ -1232,7 +1215,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               aria-label={theaterMode ? "Exit theater mode" : "Enter theater mode"}
               aria-pressed={theaterMode}
               title={theaterMode ? "Exit theater mode" : "Theater mode"}
-              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/10 transition hover:border-white/25 hover:bg-white/20"
+              className="inline-flex size-10 items-center justify-center rounded-full border border-white/15 bg-white/10 transition hover:border-white/25 hover:bg-white/20 @lg:size-9 pointer-coarse:size-10"
             >
               <RectangleHorizontal className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -1242,9 +1225,10 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              toggleFullscreen();
+              e.currentTarget.focus({ preventScroll: true });
+              void toggleFullscreen();
             }}
-            className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-white/15 bg-white/10 transition hover:border-white/25 hover:bg-white/20"
+            className="inline-flex size-10 items-center justify-center rounded-full border border-white/15 bg-white/10 transition hover:border-white/25 hover:bg-white/20 @lg:size-9 pointer-coarse:size-10"
             aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
             title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
           >
@@ -1259,21 +1243,28 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     <div
       ref={wrapperRef}
       className={cn(
-        "relative",
-        controlsBelow ? "flex min-h-0 flex-1 flex-col bg-black" : "",
-        className,
+        "@container relative min-w-0",
+        controlsBelow && "flex min-h-0 flex-1 flex-col bg-black",
+        !isFullscreen && className,
+        isFullscreen && "h-full w-full bg-black",
+        isViewport && "fixed inset-0 z-[9999] h-dvh overscroll-none",
       )}
+      onPointerMove={(event) => {
+        if (event.pointerType === "mouse") showControls();
+      }}
+      onPointerLeave={(event) => {
+        if (event.pointerType === "mouse" && isPlaying) setControlsVisible(false);
+      }}
     >
       <div
         ref={containerRef}
         className={cn(
           "relative w-full overflow-hidden bg-black",
-          controlsBelow
-            ? "min-h-0 flex-1"
-            : cn(
-                "aspect-video rounded-xl border border-zinc-800/80 shadow-[0_10px_40px_rgba(0,0,0,0.45)]",
-                isFullscreen && "rounded-none border-none shadow-none",
-              ),
+          isFullscreen
+            ? "h-full"
+            : controlsBelow
+              ? "min-h-0 flex-1"
+              : "aspect-video @lg:rounded-xl @lg:border @lg:border-zinc-800/80 @lg:shadow-[0_10px_40px_rgba(0,0,0,0.45)]",
         )}
         tabIndex={0}
         role="region"
@@ -1283,13 +1274,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
             ? "Space toggles playback. K pauses. J and L shuttle backward and forward up to 32 times speed. Hold K and tap J or L to step, or hold both for half speed. Arrows step one frame; Shift and arrows step ten frames, using 30 fps. F toggles fullscreen. M toggles mute."
             : "Space toggles playback. K pauses. Arrows seek five seconds. F toggles fullscreen. M toggles mute."
         }
-        onMouseMove={showControls}
-        onMouseEnter={showControls}
-        onMouseLeave={() => {
-          if (isPlaying) {
-            setControlsVisible(false);
-          }
-        }}
         onContextMenu={(e) => {
           e.preventDefault();
           showControls();
@@ -1311,9 +1295,22 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           )}
           playsInline
           preload="auto"
+          onPointerDown={(event) => {
+            // Narrow inline players keep their controls visible via a container query.
+            const controls = controlsRef.current;
+            revealOnTapRef.current =
+              event.pointerType === "touch" &&
+              !showOverlay &&
+              controls !== null &&
+              getComputedStyle(controls).pointerEvents === "none";
+          }}
           onClick={(e) => {
             e.stopPropagation();
             containerRef.current?.focus({ preventScroll: true });
+            if (revealOnTapRef.current) {
+              showControls();
+              return;
+            }
             togglePlay();
           }}
         />
@@ -1326,15 +1323,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               <div className="h-full w-full bg-zinc-900" />
             )}
             <div className="absolute inset-0 bg-black/40" />
-            <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-white">
-              <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white/80" />
-              <p className="text-sm font-medium text-white/85">Loading stream...</p>
-            </div>
           </div>
         )}
 
-        {/* Big play button */}
-        {!isPlaying && (
+        {/* A paused mobile browser may wait for a play gesture before loading frames. */}
+        {!isPlaying && !isScrubbing && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
             <button
               type="button"
@@ -1342,7 +1335,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
                 e.stopPropagation();
                 togglePlay();
               }}
-              className="pointer-events-auto inline-flex h-20 w-20 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white shadow-lg transition hover:scale-[1.03] hover:border-white/30 hover:bg-black/75"
+              className="pointer-events-auto inline-flex size-14 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white shadow-lg transition hover:scale-[1.03] hover:border-white/30 hover:bg-black/75 @lg:size-20"
               aria-label="Play video"
             >
               <Play className="ml-1 h-9 w-9" />
@@ -1350,24 +1343,13 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           </div>
         )}
 
-        {/* Buffering indicator */}
-        {isBuffering && isPlaying && (
-          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
-            <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/20 border-t-white/80" />
-          </div>
-        )}
-
-        {/* Overlay controls — inside video frame (default or fullscreen) */}
-        {!isExternalControls && (
+        {isPlaying && (!isMediaReady || isBuffering) && (
           <div
-            className={cn(
-              "absolute inset-x-0 bottom-0 z-20 transition-opacity",
-              controlsVisible ? "opacity-100" : "opacity-0",
-            )}
+            role="status"
+            className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
           >
-            <div className="pointer-events-auto bg-gradient-to-t from-black/90 via-black/70 to-transparent px-4 pt-10 pb-4">
-              {controlsContent}
-            </div>
+            <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/20 border-t-white/80" />
+            <span className="sr-only">{isMediaReady ? "Buffering" : "Loading stream"}</span>
           </div>
         )}
 
@@ -1408,16 +1390,25 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         )}
       </div>
 
-      {/* External controls — pinned to bottom */}
-      {isExternalControls && (
-        <div
-          className="flex-shrink-0 bg-black px-4 pt-2 pb-3"
-          onMouseMove={showControls}
-          onMouseEnter={showControls}
-        >
-          {controlsContent}
-        </div>
-      )}
+      {/* Keep a single set of controls mounted across fullscreen transitions. */}
+      <div
+        ref={controlsRef}
+        onFocus={showControls}
+        className={cn(
+          "z-20 shrink-0 [--gutter:0.5rem] @lg:[--gutter:1rem]",
+          "pr-[max(var(--gutter),env(safe-area-inset-right))] pl-[max(var(--gutter),env(safe-area-inset-left))]",
+          isFullscreen ? "pb-[max(0.75rem,env(safe-area-inset-bottom))]" : "pb-2 @lg:pb-3",
+          isExternalControls
+            ? "bg-black"
+            : "absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/90 via-black/70 to-transparent pt-4 transition-opacity",
+          !isExternalControls && !showOverlay && "pointer-events-none opacity-0",
+          !controlsBelow &&
+            !isFullscreen &&
+            "@max-lg:pointer-events-auto @max-lg:static @max-lg:bg-black @max-lg:pt-0 @max-lg:opacity-100",
+        )}
+      >
+        <div className="@container">{controlsContent}</div>
+      </div>
     </div>
   );
 });
