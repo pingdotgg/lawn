@@ -29,7 +29,12 @@ import { cn, formatDuration } from "@/lib/utils";
 import { buildCommentsCsv, buildCommentsCsvFilename } from "@/lib/commentCsv";
 import { triggerTextDownload } from "@/lib/download";
 import { useVideoPresence } from "@/lib/useVideoPresence";
-import { useSidebarCollapsed } from "@/lib/useSidebarCollapsed";
+import {
+  DiscussionClose,
+  DiscussionSidebar,
+  DiscussionToggle,
+  useDiscussionSidebar,
+} from "@/components/comments/DiscussionSidebar";
 import { VideoWatchers } from "@/components/presence/VideoWatchers";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { UploadButton } from "@/components/upload/UploadButton";
@@ -40,11 +45,8 @@ import {
   X,
   Link as LinkIcon,
   GripVertical,
-  MessageSquare,
   MoreVertical,
   Download,
-  PanelRightClose,
-  PanelRightOpen,
   Layers3,
   Upload,
   Trash2,
@@ -289,7 +291,13 @@ const MIN_DISCUSSION_WIDTH = 288;
 const DEFAULT_DISCUSSION_WIDTH = 352;
 const MAX_DISCUSSION_WIDTH = 512;
 
-function DiscussionPanel({ collapsed, children }: { collapsed: boolean; children: ReactNode }) {
+function DiscussionPanel({
+  discussion,
+  children,
+}: {
+  discussion: ReturnType<typeof useDiscussionSidebar>;
+  children: ReactNode;
+}) {
   // Keep resize updates local so dragging never re-renders the player.
   const [width, setWidth] = useState(DEFAULT_DISCUSSION_WIDTH);
   const drag = useRef<{ pointerId: number; x: number; width: number } | null>(null);
@@ -299,23 +307,17 @@ function DiscussionPanel({ collapsed, children }: { collapsed: boolean; children
   }
 
   return (
-    <aside
-      id="dashboard-discussion-sidebar"
-      aria-labelledby="discussion-title"
+    <DiscussionSidebar
+      discussion={discussion}
       style={{ "--discussion-width": `${width}px` } as CSSProperties}
-      className={cn(
-        "relative min-h-0 min-w-0 flex-1 flex-col border-t-2 border-[#1a1a1a] bg-[#f0f0e8]",
-        "min-[30rem]:landscape:flex-none min-[30rem]:landscape:border-t-0 min-[30rem]:landscape:border-l-2 min-[30rem]:max-lg:landscape:w-[clamp(15rem,38vw,20rem)]",
-        "lg:w-(--discussion-width) lg:flex-none lg:border-t-0 lg:border-l-2",
-        collapsed ? "hidden" : "flex",
-      )}
+      className="lg:w-(--discussion-width)"
     >
       <div
         role="separator"
         tabIndex={0}
         aria-orientation="vertical"
         aria-label="Resize discussion"
-        aria-controls="dashboard-discussion-sidebar"
+        aria-controls={discussion.id}
         aria-valuemin={MIN_DISCUSSION_WIDTH}
         aria-valuemax={MAX_DISCUSSION_WIDTH}
         aria-valuenow={width}
@@ -361,8 +363,10 @@ function DiscussionPanel({ collapsed, children }: { collapsed: boolean; children
           className="h-11 w-4 border-2 border-(--border) bg-(--background) text-(--foreground) group-hover:border-(--accent) group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-(--accent) group-active:bg-(--surface-muted)"
         />
       </div>
-      {children}
-    </aside>
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
+        {children}
+      </div>
+    </DiscussionSidebar>
   );
 }
 
@@ -405,7 +409,7 @@ export default function VideoPage() {
   const [highlightedCommentId, setHighlightedCommentId] = useState<Id<"comments"> | undefined>();
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
-  const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
+  const discussion = useDiscussionSidebar("dashboard-discussion-sidebar");
   const [playbackSession, setPlaybackSession] = useState<MuxPlaybackRecovery | null>(null);
   const [loadingPlaybackVideoId, setLoadingPlaybackVideoId] = useState<Id<"videos"> | null>(null);
   const [playbackLoadError, setPlaybackLoadError] = useState<{
@@ -889,10 +893,20 @@ export default function VideoPage() {
     resolvedVideoId,
   ]);
 
-  const handleMarkerClick = useCallback((comment: { _id: string }) => {
-    setHighlightedCommentId(comment._id as Id<"comments">);
-    setTimeout(() => setHighlightedCommentId(undefined), 3000);
-  }, []);
+  const { openDrawer, closeDrawer, drawerOpen, sidebarRef } = discussion;
+  const handleMarkerClick = useCallback(
+    (comment: { _id: string }) => {
+      openDrawer();
+      setHighlightedCommentId(comment._id as Id<"comments">);
+      setTimeout(() => setHighlightedCommentId(undefined), 3000);
+    },
+    [openDrawer],
+  );
+
+  useEffect(() => {
+    if (!drawerOpen || !highlightedCommentId || !commentsThreaded) return;
+    sidebarRef.current?.querySelector("[data-highlighted]")?.scrollIntoView({ block: "nearest" });
+  }, [drawerOpen, highlightedCommentId, commentsThreaded, sidebarRef]);
 
   const requestDownload = useCallback(async () => {
     if (!video || video.status !== "ready" || !resolvedVideoId) return null;
@@ -908,9 +922,10 @@ export default function VideoPage() {
   const handleTimestampClick = useCallback(
     (time: number) => {
       playerRef.current?.seekTo(time);
+      closeDrawer();
       setHighlightedCommentId(undefined);
     },
-    [playerRef, setHighlightedCommentId],
+    [closeDrawer, playerRef, setHighlightedCommentId],
   );
 
   const handleExportComments = useCallback(() => {
@@ -1290,33 +1305,14 @@ export default function VideoPage() {
               )}
             </DropdownMenuContent>
           </DropdownMenu>
-          <Button
-            variant="outline"
-            size="icon"
-            className="h-9 w-9 lg:h-10 lg:w-10"
-            onClick={toggleSidebarCollapsed}
-            aria-label={sidebarCollapsed ? "Show discussion sidebar" : "Hide discussion sidebar"}
-            aria-controls="dashboard-discussion-sidebar"
-            aria-expanded={!sidebarCollapsed}
-          >
-            <MessageSquare className="h-4 w-4 lg:hidden" aria-hidden="true" />
-            {sidebarCollapsed ? (
-              <PanelRightOpen className="hidden h-4 w-4 lg:block" aria-hidden="true" />
-            ) : (
-              <PanelRightClose className="hidden h-4 w-4 lg:block" aria-hidden="true" />
-            )}
-          </Button>
+          <DiscussionToggle discussion={discussion} className="size-9 min-w-0 px-0 lg:size-10" />
         </div>
       </DashboardHeader>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row min-[30rem]:landscape:flex-row">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div
-          className={cn(
-            "flex min-h-0 min-w-0 flex-col overflow-hidden bg-black",
-            sidebarCollapsed
-              ? "flex-1"
-              : "h-[min(56%,calc(56.25vw+5rem))] shrink-0 lg:h-auto lg:flex-1 min-[30rem]:landscape:h-auto min-[30rem]:landscape:flex-1",
-          )}
+          inert={discussion.drawerOpen}
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black"
         >
           {video.status === "processing" && isUsingOriginalFallback && activePlaybackUrl ? (
             <div className="flex flex-shrink-0 items-center gap-2 bg-[#171c17] px-4 py-2 text-sm text-[#e7ede4]">
@@ -1506,11 +1502,11 @@ export default function VideoPage() {
           )}
         </div>
 
-        <DiscussionPanel collapsed={sidebarCollapsed}>
+        <DiscussionPanel discussion={discussion}>
           <div className="@container flex shrink-0 items-center justify-between gap-2 border-b border-(--border-subtle) px-3 py-1 lg:px-4 lg:py-3">
             <h2
               id="discussion-title"
-              className="flex min-w-0 items-center gap-2 text-sm font-semibold tracking-tight"
+              className="flex min-w-0 flex-1 items-center gap-2 text-sm font-semibold tracking-tight"
             >
               Discussion
               {comments && comments.length > 0 && (
@@ -1529,8 +1525,9 @@ export default function VideoPage() {
               <Download className="h-3.5 w-3.5" />
               <span className="sr-only @min-[16rem]:not-sr-only">Export CSV</span>
             </Button>
+            <DiscussionClose discussion={discussion} />
           </div>
-          <div className="min-h-0 flex-1 overflow-hidden">
+          <div className="min-h-24 flex-1 overflow-hidden">
             <CommentList
               videoId={resolvedVideoId}
               comments={commentsThreaded}

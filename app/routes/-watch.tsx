@@ -19,17 +19,14 @@ import {
 import { CommentText } from "@/components/comments/CommentText";
 import { triggerDownload } from "@/lib/download";
 import { watchPath } from "@/lib/routes";
-import { cn, formatDuration, formatTimestamp, formatRelativeTime } from "@/lib/utils";
+import { formatDuration, formatTimestamp, formatRelativeTime } from "@/lib/utils";
+import { AlertCircle, Layers3, MessageSquare, Clock, Download, Send } from "lucide-react";
 import {
-  AlertCircle,
-  Layers3,
-  MessageSquare,
-  Clock,
-  Download,
-  PanelRightClose,
-  PanelRightOpen,
-} from "lucide-react";
-import { useSidebarCollapsed } from "@/lib/useSidebarCollapsed";
+  DiscussionClose,
+  DiscussionSidebar,
+  DiscussionToggle,
+  useDiscussionSidebar,
+} from "@/components/comments/DiscussionSidebar";
 import {
   prefetchHlsRuntime,
   selectMuxPlaybackSource,
@@ -69,7 +66,7 @@ export default function WatchPage() {
   const [commentError, setCommentError] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  const [sidebarCollapsed, toggleSidebarCollapsed] = useSidebarCollapsed();
+  const discussion = useDiscussionSidebar("public-discussion-sidebar");
   const playerRef = useRef<VideoPlayerHandle | null>(null);
 
   const muxPlaybackId = videoData?.video?.muxPlaybackId ?? null;
@@ -189,6 +186,7 @@ export default function WatchPage() {
 
   function seekToComment(timestampSeconds: number) {
     playerRef.current?.seekTo(timestampSeconds, { play: true });
+    discussion.closeDrawer();
   }
 
   const handleSubmitComment = async (event: React.FormEvent) => {
@@ -351,36 +349,14 @@ export default function WatchPage() {
             <Download className="h-4 w-4" />
             <span className="hidden sm:inline">{isDownloading ? "Preparing..." : "Download"}</span>
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className="max-lg:h-11 max-lg:min-w-11 max-lg:px-2"
-            onClick={toggleSidebarCollapsed}
-            aria-label={sidebarCollapsed ? "Show discussion sidebar" : "Hide discussion sidebar"}
-            aria-controls="public-discussion-sidebar"
-            aria-expanded={!sidebarCollapsed}
-          >
-            <MessageSquare className="h-4 w-4 lg:hidden" aria-hidden="true" />
-            {comments && comments.length > 0 && (
-              <span className="text-xs lg:hidden">{comments.length}</span>
-            )}
-            {sidebarCollapsed ? (
-              <PanelRightOpen className="hidden h-4 w-4 lg:block" aria-hidden="true" />
-            ) : (
-              <PanelRightClose className="hidden h-4 w-4 lg:block" aria-hidden="true" />
-            )}
-          </Button>
+          <DiscussionToggle discussion={discussion} count={comments?.length} />
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row min-[30rem]:landscape:flex-row">
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         <div
-          className={cn(
-            "flex min-h-0 min-w-0 flex-col overflow-hidden bg-black",
-            sidebarCollapsed
-              ? "flex-1"
-              : "h-[min(56%,calc(56.25vw+5rem))] shrink-0 lg:h-auto lg:flex-1 min-[30rem]:landscape:h-auto min-[30rem]:landscape:flex-1",
-          )}
+          inert={discussion.drawerOpen}
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black"
         >
           {downloadError ? (
             <div
@@ -434,15 +410,9 @@ export default function WatchPage() {
           )}
         </div>
 
-        <aside
-          id="public-discussion-sidebar"
-          aria-labelledby="discussion-title"
-          className={cn(
-            "@container min-h-0 min-w-0 flex-1 flex-col overflow-y-auto border-t-2 border-[#1a1a1a] bg-[#f0f0e8]",
-            "min-[30rem]:landscape:flex-none min-[30rem]:landscape:border-t-0 min-[30rem]:landscape:border-l-2 min-[30rem]:max-lg:landscape:w-[clamp(15rem,38vw,20rem)]",
-            "lg:w-80 lg:flex-none lg:border-t-0 lg:border-l-2 xl:w-96",
-            sidebarCollapsed ? "hidden" : "flex",
-          )}
+        <DiscussionSidebar
+          discussion={discussion}
+          className="@container overflow-hidden lg:w-80 xl:w-96"
         >
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#1a1a1a]/10 px-3 py-2 lg:px-5 lg:py-4">
             <h2
@@ -459,9 +429,10 @@ export default function WatchPage() {
                 </span>
               </span>
             )}
+            <DiscussionClose discussion={discussion} />
           </div>
 
-          <div className="min-h-24 flex-1 space-y-4 overflow-y-auto p-3 lg:p-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3 lg:p-4">
             {comments === undefined ? (
               <p className="text-sm text-[#888]">Loading comments...</p>
             ) : comments.length === 0 ? (
@@ -518,29 +489,41 @@ export default function WatchPage() {
             )}
           </div>
 
-          <div className="flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8] p-3 pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-4">
+          <div className="shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8] p-3 pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-4 [@media(max-height:30rem)]:pt-2 [@media(max-height:30rem)]:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {isUserLoaded && user ? (
-              <form onSubmit={handleSubmitComment} className="space-y-2">
-                <div className="flex items-center gap-2 text-xs text-[#666]">
+              <form
+                onSubmit={handleSubmitComment}
+                className="grid grid-cols-1 items-center gap-2 [@media(max-height:30rem)]:grid-cols-[minmax(0,1fr)_auto] [@media(max-height:30rem)]:gap-y-1"
+              >
+                <label
+                  htmlFor="watch-comment"
+                  className="col-span-full flex items-center gap-2 text-xs text-[#666]"
+                >
                   <Clock className="h-3.5 w-3.5" />
                   Comment at {formatTimestamp(currentTime)}
-                </div>
+                </label>
                 <Textarea
+                  id="watch-comment"
                   value={commentText}
                   onChange={(event) => setCommentText(event.target.value)}
                   placeholder="Leave a comment..."
-                  className="min-h-16 text-base lg:min-h-[90px] lg:text-sm"
+                  className="min-h-16 min-w-0 text-base lg:min-h-[90px] lg:text-sm [@media(max-height:30rem)]:min-h-0 [@media(max-height:30rem)]:p-2 [@media(max-height:30rem)]:leading-5"
                 />
-                {commentError ? <p className="text-xs text-[#dc2626]">{commentError}</p> : null}
                 <Button
                   type="submit"
                   size="sm"
                   disabled={!commentText.trim() || isSubmittingComment}
-                  className="w-full max-lg:h-11"
+                  className="w-full max-lg:h-11 [@media(max-height:30rem)]:size-11 [@media(max-height:30rem)]:px-0"
                 >
-                  <MessageSquare className="mr-1.5 h-4 w-4" />
-                  {isSubmittingComment ? "Posting..." : "Post comment"}
+                  <Send aria-hidden="true" className="hidden [@media(max-height:30rem)]:block" />
+                  <MessageSquare className="mr-1.5 h-4 w-4 [@media(max-height:30rem)]:hidden" />
+                  <span className="[@media(max-height:30rem)]:sr-only">
+                    {isSubmittingComment ? "Posting..." : "Post comment"}
+                  </span>
                 </Button>
+                {commentError ? (
+                  <p className="col-span-full text-xs text-[#dc2626]">{commentError}</p>
+                ) : null}
               </form>
             ) : (
               <a
@@ -554,7 +537,7 @@ export default function WatchPage() {
               </a>
             )}
           </div>
-        </aside>
+        </DiscussionSidebar>
       </div>
     </div>
   );

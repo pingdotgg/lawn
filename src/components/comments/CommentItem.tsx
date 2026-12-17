@@ -68,6 +68,7 @@ export function CommentItem({
 
   return (
     <div
+      data-highlighted={isHighlighted || undefined}
       className={cn(
         "group relative transition-all",
         isReply ? "py-2" : "p-4 @max-xs:p-3",
