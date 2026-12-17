@@ -1,5 +1,5 @@
 import { useRouter, type RegisteredRouter } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, type PointerEvent, type SyntheticEvent } from "react";
 import { PREWARM_DEBOUNCE_MS } from "@/lib/convexRouteData";
 
 type PrewarmFn = () => void | Promise<void>;
@@ -87,20 +87,41 @@ function canSpeculate() {
   );
 }
 
-export function useCardPrewarmIntent(to: string, prewarmFn: PrewarmFn) {
+export function useCardPrewarmIntent(
+  to: string,
+  prewarmData: PrewarmFn,
+  prewarmMedia?: () => void,
+) {
   const router = useRouter();
-  const { handlers, run } = usePrewarmController(async () => {
-    await Promise.all([router.preloadRoute({ to }), prewarmFn()]);
+  const { handlers, run, cancel } = usePrewarmController(async () => {
+    if (!canSpeculate()) return prewarmData();
+    prewarmMedia?.();
+    await Promise.all([router.preloadRoute({ to }), prewarmData()]);
   });
+
+  const forCard =
+    (action: () => void) =>
+    ({ currentTarget, target }: SyntheticEvent) => {
+      // React events from portaled menus also bubble through the card.
+      if (
+        !(target instanceof Element) ||
+        !currentTarget.contains(target) ||
+        target.closest("button:not([data-card-open]), a, input, select, textarea, [role=button]")
+      ) {
+        cancel();
+        return;
+      }
+      action();
+    };
+  const onPress = forCard(run);
 
   return {
     ...handlers,
-    onMouseEnter() {
-      if (canSpeculate()) handlers.onMouseEnter();
-    },
-    onTouchStart: run,
+    onMouseEnter: forCard(handlers.onMouseEnter),
+    onFocus: forCard(handlers.onFocus),
+    onTouchStart: onPress,
     onPointerDown(event: PointerEvent) {
-      if (event.pointerType !== "touch" && event.button === 0 && !event.shiftKey) run();
+      if (event.pointerType !== "touch" && event.button === 0 && !event.shiftKey) onPress(event);
     },
   };
 }

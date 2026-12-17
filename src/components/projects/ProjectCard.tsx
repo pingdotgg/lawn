@@ -122,6 +122,7 @@ export function ProjectCard({
     >
       <button
         type="button"
+        data-card-open
         className="pointer-events-none absolute inset-0 z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2d5a2d]"
         aria-label={`Open project ${project.name}`}
         onClick={(event) => {

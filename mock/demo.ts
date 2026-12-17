@@ -84,6 +84,13 @@ const seed: Comment[] = [
 ];
 
 const storageKey = "lawn:demo:comments:v1";
+const commentIdPattern =
+  /^(?:[1-9]\d*|[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12})$/;
+
+function isCommentId(id: unknown) {
+  return typeof id === "string" && commentIdPattern.test(id);
+}
+
 function loadComments(): Comment[] {
   if (typeof window === "undefined") return seed;
   try {
@@ -93,8 +100,9 @@ function loadComments(): Comment[] {
       saved.every(
         (c) =>
           c?.videoId === video._id &&
-          typeof c._id === "string" &&
-          Number.isSafeInteger(Number(c._id)) &&
+          isCommentId(c._id) &&
+          (c.parentId === undefined || isCommentId(c.parentId)) &&
+          typeof c.userClerkId === "string" &&
           typeof c.text === "string" &&
           typeof c.userName === "string" &&
           Number.isFinite(c.timestampSeconds) &&
@@ -136,7 +144,7 @@ export function createComment({ text, timestampSeconds, parentId }: CommentInput
   if (parentId && !comments.some((c) => c._id === parentId && !c.parentId)) {
     throw new Error("Invalid parent comment");
   }
-  const id = String(Number(comments.at(-1)?._id ?? 0) + 1);
+  const id = crypto.randomUUID();
   save([
     ...comments,
     {
@@ -155,5 +163,11 @@ export function createComment({ text, timestampSeconds, parentId }: CommentInput
 }
 
 export async function removeComment({ commentId }: { commentId: string }) {
-  save(comments.filter((c) => c._id !== commentId && c.parentId !== commentId));
+  if (!comments.some((c) => c._id === commentId)) return;
+  const matches = (c: Comment) => c._id === commentId || c.parentId === commentId;
+  if (comments.some((c) => matches(c) && c.userClerkId !== reviewer.userClerkId)) {
+    window.alert("You can only delete your own comments and replies in this demo.");
+    return;
+  }
+  save(comments.filter((c) => !matches(c)));
 }

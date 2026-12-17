@@ -371,12 +371,12 @@ function VideoIntentTarget({
   const convex = useConvex();
   const prewarmIntentHandlers = useCardPrewarmIntent(
     videoPath(teamSlug, projectId, videoId),
+    () => prewarmVideo(convex, { teamSlug, projectId, videoId }),
     () => {
       if (muxPlaybackId) {
         prefetchHlsRuntime();
         prefetchMuxPlaybackManifest(muxPlaybackId);
       }
-      return prewarmVideo(convex, { teamSlug, projectId, videoId });
     },
   );
   const { ref: dragRef, isDragging } = useDraggableCard<HTMLDivElement>({
@@ -404,6 +404,7 @@ function VideoIntentTarget({
     >
       <button
         type="button"
+        data-card-open
         className="pointer-events-none absolute inset-0 z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2d5a2d]"
         aria-label={dragPayload.kind === "video" ? `Open video ${dragPayload.title}` : "Open video"}
         onClick={(event) => {

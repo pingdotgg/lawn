@@ -1,4 +1,5 @@
 import { Link, Navigate, useLocation } from "@tanstack/react-router";
+import { RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
 import { resetComments, reviewer } from "./demo";
 
@@ -34,13 +35,14 @@ export const UserButton = Object.assign(
   () => (
     <button
       type="button"
-      className="text-xs font-bold whitespace-nowrap hover:underline"
+      className="flex size-11 shrink-0 items-center justify-center text-xs font-bold whitespace-nowrap hover:underline sm:w-auto"
       title={`Signed in as ${user.fullName}. Restore the sample discussion.`}
       onClick={() => {
         if (window.confirm("Restore the original comments in this tab?")) resetComments();
       }}
     >
-      Reset demo
+      <RotateCcw aria-hidden="true" className="size-4 sm:hidden" />
+      <span className="sr-only sm:not-sr-only">Reset demo</span>
     </button>
   ),
   { MenuItems: () => null, Link: () => null },
