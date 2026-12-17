@@ -10,6 +10,17 @@ export const useVideoPresence = () => ({ watchers: [], isLoading: false });
 
 export const sampleUrl = "/tests/player/sample.mp4";
 
-export function selectMuxPlaybackSource({ playbackId }: { playbackId?: string }) {
-  return playbackId ? { url: sampleUrl, revision: 0 } : null;
+export function selectMuxPlaybackSource({
+  scopeKey,
+  playbackId,
+  recovery,
+}: {
+  scopeKey: string;
+  playbackId?: string;
+  recovery?: { scopeKey: string; playbackId: string; revision: number };
+}) {
+  if (!playbackId) return null;
+  const retry = recovery?.scopeKey === scopeKey && recovery.playbackId === playbackId;
+  // The dashboard compares URLs to distinguish 720p from Original.
+  return { url: `${sampleUrl}?quality=720p`, revision: retry ? recovery.revision : 0 };
 }

@@ -1,111 +1,135 @@
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { useMemo, useSyncExternalStore } from "react";
+import { matchRank, queryWords } from "../convex/searchText";
+import {
+  createComment,
+  project,
+  removeComment,
+  reviewer,
+  shareLink,
+  snapshot,
+  subscribe,
+  team,
+  uploader,
+  video,
+  type CommentInput,
+} from "./demo";
 import { sampleUrl } from "./media";
 
-const team = { _id: "studio", slug: "studio", name: "Demo Studio", role: "viewer" };
-const project = {
-  _id: "samples",
-  teamId: team._id,
-  name: "Sample project",
-  role: team.role,
-  videoCount: 1,
-  subfolderCount: 0,
-};
-const video = {
-  _id: "test-pattern",
-  _creationTime: Date.UTC(2026, 0, 1),
+const recent = {
+  kind: "video",
+  id: video._id,
+  videoId: video._id,
   projectId: project._id,
-  title: "Color test",
-  uploaderName: "Alex Lee",
-  role: team.role,
-  status: "ready",
-  visibility: "private",
-  workflowStatus: "review",
-  versionNumber: 1,
-  isLatestVersion: true,
-  muxPlaybackId: "sample",
-  duration: 20,
+  title: video.title,
+  path: project.name,
 };
-const recent = [
-  {
-    kind: "video",
-    videoId: video._id,
-    projectId: project._id,
-    title: video.title,
-    path: project.name,
-  },
-];
+const folder = {
+  kind: "folder",
+  id: project._id,
+  projectId: project._id,
+  title: project.name,
+  path: "",
+};
+const grantToken = "sample-review-grant";
 
-type CommentInput = { text: string; timestampSeconds: number; parentId?: string };
-type Comment = CommentInput & {
-  _id: string;
-  _creationTime: number;
-  videoId: string;
-  userName: string;
-  resolved: boolean;
+type QueryArgs = {
+  teamId?: string;
+  teamSlug?: string;
+  projectId?: string;
+  videoId?: string;
+  publicId?: string;
+  token?: string;
+  grantToken?: string;
+  query?: string;
 };
 
-let comments: Comment[] = [
-  {
-    _id: "first",
-    _creationTime: video._creationTime + 60000,
-    videoId: video._id,
-    userName: video.uploaderName,
-    text: "How do the colors look here?",
-    timestampSeconds: 4,
-    resolved: false,
-  },
-];
-let nextId = 1;
-const listeners = new Set<() => void>();
-function subscribe(listener: () => void) {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
+function threadedComments() {
+  const comments = snapshot();
+  const replies = new Map<string, typeof comments>();
+  for (const comment of comments) {
+    if (!comment.parentId) continue;
+    const thread = replies.get(comment.parentId);
+    if (thread) thread.push(comment);
+    else replies.set(comment.parentId, [comment]);
+  }
+  return comments
+    .filter((c) => !c.parentId)
+    .sort((a, b) => a.timestampSeconds - b.timestampSeconds)
+    .map((c) => ({ ...c, replies: replies.get(c._id) ?? [] }));
 }
-const snapshot = () => comments;
-
-type QueryArgs = { teamSlug?: string; projectId?: string; videoId?: string; query?: string };
 
 function read(name: string, args: QueryArgs = {}) {
+  const hasVideo = args.videoId === video._id;
+  const hasPublicId = args.publicId === video.publicId;
+  const hasGrant = args.grantToken === grantToken;
   switch (name) {
     case "teams:list":
       return [team];
+    case "teams:getMembers":
+      return args.teamId === team._id ? [uploader, reviewer] : [];
     case "workspace:resolveContext":
       if (args.teamSlug !== team.slug) return null;
       if (args.projectId && args.projectId !== project._id) return null;
-      if (args.videoId && args.videoId !== video._id) return null;
+      if (args.videoId && !hasVideo) return null;
       return {
         team,
         project: args.projectId ? project : null,
-        video: args.videoId ? video : null,
+        video: hasVideo ? video : null,
         isCanonical: true,
-        canonicalPath: `/dashboard/${team.slug}`,
+        canonicalPath: ["/dashboard", team.slug, args.projectId, args.videoId]
+          .filter(Boolean)
+          .join("/"),
       };
     case "billing:getTeamBilling":
       return { hasActiveSubscription: true, subscriptionStatus: "active", plan: "basic" };
     case "projects:list":
+      return args.teamId === team._id ? [project] : [];
     case "projects:breadcrumb":
-      return [project];
+      return args.projectId === project._id ? [project] : [];
     case "projects:get":
-      return project;
+      return args.projectId === project._id ? project : null;
     case "videos:get":
-      return video;
+      return hasVideo ? video : null;
     case "videos:listVersions":
-      return [video];
+      return hasVideo ? [video] : [];
     case "videos:list":
-      return [{ ...video, commentCount: comments.length }];
+      return args.projectId === project._id ? [{ ...video, commentCount: snapshot().length }] : [];
+    case "videos:getPublicIdByVideoId":
+      return hasVideo ? video.publicId : null;
+    case "videos:getByPublicId":
+      return hasPublicId ? { video, processing: false, title: video.title } : null;
+    case "videos:listPublicVersions":
+      return hasPublicId
+        ? [{ publicId: video.publicId, versionNumber: video.versionNumber, isLatest: true }]
+        : [];
+    case "shareLinks:list":
+      return hasVideo ? [shareLink] : [];
+    case "shareLinks:getByToken":
+      return { status: args.token === shareLink.token ? "ok" : "missing" };
+    case "videos:getByShareGrant":
+      return hasGrant ? { video } : null;
     case "comments:list":
-      return comments;
+      return hasVideo ? snapshot() : [];
+    case "comments:getThreaded":
+      return hasVideo ? threadedComments() : [];
+    case "comments:getThreadedForPublic":
+      return hasPublicId ? threadedComments() : [];
+    case "comments:getThreadedForShareGrant":
+      return hasGrant ? threadedComments() : [];
     case "search:recent":
-      return recent;
-    case "search:search":
-      return recent.filter((item) => item.title.toLowerCase().includes(args.query.toLowerCase()));
+      return args.teamSlug === team.slug ? [recent] : [];
+    case "search:search": {
+      if (args.teamSlug !== team.slug) return [];
+      const words = queryWords(args.query ?? "");
+      return [recent, folder].filter((item) => matchRank(item.title, words) < 4);
+    }
+    case "videoPresence:listProjectOnlineCounts":
+      return { counts: {} };
     case "projects:listChildren":
     case "projects:listUploadTargets":
     case "projects:listForMove":
-    case "teams:getMembers":
     case "teams:getInvites":
-    case "shareLinks:list":
       return [];
     default:
       return null;
@@ -134,41 +158,46 @@ export function usePaginatedQuery(ref: FunctionReference<"query">, args: QueryAr
   return { results: results ?? [], status: "Exhausted", loadMore() {} };
 }
 
-function unsupported(): never {
-  throw new Error(
-    "This action needs a live workspace. The local demo only saves comments until reload.",
-  );
-}
-
-async function createComment(input: CommentInput) {
-  const id = `comment-${nextId++}`;
-  comments = [
-    ...comments,
-    {
-      ...input,
-      _id: id,
-      _creationTime: Date.now(),
-      videoId: video._id,
-      userName: "Demo Reviewer",
-      resolved: false,
-    },
-  ];
-  listeners.forEach((notify) => notify());
-  return id;
-}
-
-async function removeComment({ commentId }: { commentId: string }) {
-  comments = comments.filter((c) => c._id !== commentId && c.parentId !== commentId);
-  listeners.forEach((notify) => notify());
-}
-
-const unavailable = async () => unsupported();
+const unavailable = async () => {
+  throw new Error("This action needs a live workspace.");
+};
 const unsupportedMutation = Object.assign(unavailable, { withOptimisticUpdate: () => unavailable });
+
+async function issueAccessGrant({ token }: QueryArgs) {
+  const ok = token === shareLink.token;
+  return { ok, grantToken: ok ? grantToken : null };
+}
+
+function sampleActions(key: "videoId" | "publicId" | "grantToken", value: string) {
+  function requireSample(args: QueryArgs) {
+    if (args[key] !== value) throw new Error("Video unavailable");
+  }
+  return {
+    async comment(args: QueryArgs & CommentInput) {
+      requireSample(args);
+      return createComment(args);
+    },
+    async media(args: QueryArgs) {
+      requireSample(args);
+      return { url: sampleUrl, filename: "sample.mp4" };
+    },
+  };
+}
+
+const dashboard = sampleActions("videoId", video._id);
+const watch = sampleActions("publicId", video.publicId);
+const share = sampleActions("grantToken", grantToken);
 
 export function useMutation(ref: FunctionReference<"mutation">) {
   switch (getFunctionName(ref)) {
+    case "shareLinks:issueAccessGrant":
+      return issueAccessGrant;
     case "comments:create":
-      return createComment;
+      return dashboard.comment;
+    case "comments:createForPublic":
+      return watch.comment;
+    case "comments:createForShareGrant":
+      return share.comment;
     case "comments:remove":
       return removeComment;
     default:
@@ -176,7 +205,19 @@ export function useMutation(ref: FunctionReference<"mutation">) {
   }
 }
 
-const download = async () => ({ url: sampleUrl, filename: "sample.mp4" });
 export function useAction(ref: FunctionReference<"action">) {
-  return getFunctionName(ref) === "videoActions:getDownloadUrl" ? download : unavailable;
+  switch (getFunctionName(ref)) {
+    case "videoActions:getPlaybackSession":
+    case "videoActions:getOriginalPlaybackUrl":
+    case "videoActions:getDownloadUrl":
+      return dashboard.media;
+    case "videoActions:getPublicPlaybackSession":
+    case "videoActions:getPublicDownloadUrl":
+      return watch.media;
+    case "videoActions:getSharedPlaybackSession":
+    case "videoActions:getSharedDownloadUrl":
+      return share.media;
+    default:
+      return unavailable;
+  }
 }

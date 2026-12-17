@@ -1,10 +1,15 @@
 import { Link, Navigate, useLocation } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { resetComments, reviewer } from "./demo";
 
-const user = { id: "reviewer", fullName: "Demo Reviewer" };
+const user = {
+  id: reviewer.userClerkId,
+  fullName: reviewer.userName,
+  primaryEmailAddress: { emailAddress: reviewer.userEmail },
+};
 
-export const useAuth = () => ({ isLoaded: true, userId: user.id });
-export const useUser = () => ({ isLoaded: true, user });
+export const useAuth = () => ({ isLoaded: true, isSignedIn: true, userId: user.id });
+export const useUser = () => ({ isLoaded: true, isSignedIn: true, user });
 export const SignIn = () => <Navigate to="/dashboard" replace />;
 export const SignUp = SignIn;
 
@@ -14,7 +19,7 @@ export function ClerkClientProvider({ children }: { children: ReactNode }) {
 
 export function ClerkConvexProvider({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  if (pathname.startsWith("/dashboard")) return children;
+  if (/^\/(dashboard|watch|share)(\/|$)/.test(pathname)) return children;
   return (
     <main className="p-8">
       This page needs a live account.{" "}
@@ -27,9 +32,16 @@ export function ClerkConvexProvider({ children }: { children: ReactNode }) {
 
 export const UserButton = Object.assign(
   () => (
-    <span className="text-xs font-bold uppercase" title="Local demo. Reload to reset comments.">
-      Demo
-    </span>
+    <button
+      type="button"
+      className="text-xs font-bold whitespace-nowrap hover:underline"
+      title={`Signed in as ${user.fullName}. Restore the sample discussion.`}
+      onClick={() => {
+        if (window.confirm("Restore the original comments in this tab?")) resetComments();
+      }}
+    >
+      Reset demo
+    </button>
   ),
   { MenuItems: () => null, Link: () => null },
 );

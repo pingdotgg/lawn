@@ -10,19 +10,26 @@ bun install
 
 ### Try the local demo
 
-Run `bun run dev:mock` without a `.env.local` file or service credentials.
-Open the local URL printed by Vite, select **Log in**, then open **Sample project**
-and **Color test**. You can also open
-[`/dashboard/studio/samples/test-pattern`](http://localhost:5296/dashboard/studio/samples/test-pattern)
-on the default port.
+Run `bun run dev:mock` without service credentials or a `.env.local` file.
+Open the URL Vite prints and select **Log in** to join Demo Studio as a viewer.
+Open **Sample project**, then **Color test**, or use these links on the default port.
 
-The demo signs you in as a viewer and plays the 20-second silent test pattern
-from the player tests. Click a timestamp to seek, add a comment, or reply.
-Comments stay in the current tab until you reload. Uploads, public sharing,
-live presence, and account changes are unavailable.
+- [Dashboard video](http://localhost:5296/dashboard/studio/samples/test-pattern)
+- [Public watch page](http://localhost:5296/watch/test-pattern)
+- [Shared review](http://localhost:5296/share/review)
 
-Only the Vite dev server in `mock` mode uses the demo data. Normal development
-and production builds use the real integrations.
+All three pages play and download the same silent 20-second test pattern.
+Post a comment, then open another link in the same tab to see it there.
+In the dashboard, use a comment's menu to reply or delete it. The video's
+**Share** dialog lets you copy the two demo links. Change the last part of
+either link to see the unavailable video or invalid link page.
+
+Comments survive a refresh in the same tab. Select **Reset demo** in the
+dashboard header to restore the sample discussion. Tabs don't sync. If the
+browser blocks session storage, refreshing resets the discussion.
+
+Only the Vite dev server in `mock` mode uses demo data. Uploads, live presence,
+account changes and changes to sharing settings require live services.
 
 ### Develop with live services
 
