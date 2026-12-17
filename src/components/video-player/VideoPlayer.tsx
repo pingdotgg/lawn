@@ -273,16 +273,32 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     [applyTime, showControls],
   );
 
+  const pausePlayback = useCallback(() => {
+    resumePlaybackOnSourceChangeRef.current = false;
+    shuttleRef.current?.pause();
+  }, []);
+
   const togglePlay = useCallback(() => {
     const video = videoRef.current;
     if (!video) return;
 
     showControls();
 
-    // The HLS module can still be loading when the first tap arrives.
-    resumePlaybackOnSourceChangeRef.current = !video.src && video.paused;
+    // A queued Play still looks paused to the shuttle until canplay.
+    if (resumePlaybackOnSourceChangeRef.current && isPlayingRef.current) {
+      pausePlayback();
+      return;
+    }
+    if (!video.src && !hlsRef.current && video.paused) {
+      resumePlaybackOnSourceChangeRef.current = true;
+      isPlayingRef.current = true;
+      setIsPlaying(true);
+      return;
+    }
+
+    resumePlaybackOnSourceChangeRef.current = false;
     shuttleRef.current?.toggle();
-  }, [showControls]);
+  }, [pausePlayback, showControls]);
 
   const setVideoVolume = useCallback((nextVolume: number) => {
     const video = videoRef.current;
@@ -338,7 +354,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         togglePlay();
         break;
       case "pause":
-        shuttleRef.current?.pause();
+        pausePlayback();
         break;
       case "reverse":
         shuttleRef.current?.shuttle(-1);
@@ -1333,6 +1349,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
+                containerRef.current?.focus({ preventScroll: true });
                 togglePlay();
               }}
               className="pointer-events-auto inline-flex size-14 items-center justify-center rounded-full border border-white/15 bg-black/60 text-white shadow-lg transition hover:scale-[1.03] hover:border-white/30 hover:bg-black/75 @lg:size-20"
