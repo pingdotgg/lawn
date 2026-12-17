@@ -72,6 +72,11 @@ export const ShareDialog = memo(function ShareDialog({
   );
 });
 
+const DEFAULT_NEW_LINK_OPTIONS = {
+  expiresInDays: undefined as number | undefined,
+  password: undefined as string | undefined,
+};
+
 function ShareDialogBody({
   videoId,
   open,
@@ -95,10 +100,7 @@ function ShareDialogBody({
   } | null>(null);
   const [copyFailureUrl, setCopyFailureUrl] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
-  const [newLinkOptions, setNewLinkOptions] = useState({
-    expiresInDays: undefined as number | undefined,
-    password: undefined as string | undefined,
-  });
+  const [newLinkOptions, setNewLinkOptions] = useState(DEFAULT_NEW_LINK_OPTIONS);
   const copySequenceRef = useRef(0);
   const copyTimeoutRef = useRef<number | null>(null);
   const mutationContextEpochRef = useRef(createRequestEpoch());
@@ -125,7 +127,7 @@ function ShareDialogBody({
     setIsUpdatingVersionBrowsing(false);
     setDeletingLinkId(null);
     setMutationError(null);
-    setNewLinkOptions({ expiresInDays: undefined, password: undefined });
+    setNewLinkOptions(DEFAULT_NEW_LINK_OPTIONS);
   }, []);
 
   const isMutationCurrent = useCallback(
@@ -165,10 +167,7 @@ function ShareDialogBody({
         password: newLinkOptions.password,
       });
       if (!isMutationCurrent(contextEpoch, requestVideoId)) return;
-      setNewLinkOptions({
-        expiresInDays: undefined,
-        password: undefined,
-      });
+      setNewLinkOptions(DEFAULT_NEW_LINK_OPTIONS);
     } catch {
       if (!isMutationCurrent(contextEpoch, requestVideoId)) return;
       setMutationError("Could not create the restricted link. Please try again.");
