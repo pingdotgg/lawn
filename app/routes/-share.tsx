@@ -462,42 +462,31 @@ export default function SharePage() {
   const playerFirst = shortViewport || discussion.stacked;
 
   const videoDetails = (
-    <>
-      {downloadError ? (
-        <div
-          role="alert"
-          className="border-2 border-[#dc2626] bg-[#dc2626]/10 px-4 py-3 text-sm text-[#7f1d1d]"
-        >
-          {downloadError}
-        </div>
-      ) : null}
-
+    <div
+      className={cn(
+        "wrap-anywhere",
+        discussion.stacked ? "space-y-1 pt-2 text-sm" : shortViewport && "order-1 px-3",
+      )}
+    >
+      {!discussion.stacked && (
+        <h1 className="text-xl font-black text-[#1a1a1a] sm:text-2xl">{video.title}</h1>
+      )}
+      {video.description && <p className="mt-1 text-[#888]">{video.description}</p>}
       <div
         className={cn(
-          "wrap-anywhere",
-          discussion.stacked ? "space-y-1 pt-2 text-sm" : shortViewport && "order-1 px-3",
+          "flex flex-wrap items-center text-[#888]",
+          discussion.stacked ? "gap-2 text-xs" : "mt-2 gap-3 text-sm sm:gap-4",
         )}
       >
-        {!discussion.stacked && (
-          <h1 className="text-xl font-black text-[#1a1a1a] sm:text-2xl">{video.title}</h1>
+        {video.duration && <span className="font-mono">{formatDuration(video.duration)}</span>}
+        {comments && (
+          <span>
+            {comments.length} {comments.length === 1 ? "thread" : "threads"}
+          </span>
         )}
-        {video.description && <p className="mt-1 text-[#888]">{video.description}</p>}
-        <div
-          className={cn(
-            "flex flex-wrap items-center text-[#888]",
-            discussion.stacked ? "gap-2 text-xs" : "mt-2 gap-3 text-sm sm:gap-4",
-          )}
-        >
-          {video.duration && <span className="font-mono">{formatDuration(video.duration)}</span>}
-          {comments && (
-            <span>
-              {comments.length} {comments.length === 1 ? "thread" : "threads"}
-            </span>
-          )}
-          <VideoWatchers watchers={watchers} className="ml-auto" />
-        </div>
+        <VideoWatchers watchers={watchers} className="ml-auto" />
       </div>
-    </>
+    </div>
   );
 
   const footer = (
@@ -535,6 +524,14 @@ export default function SharePage() {
           </Button>
           <DiscussionToggle discussion={discussion} count={comments?.length} />
         </div>
+        {downloadError ? (
+          <div
+            role="alert"
+            className="mx-auto mt-1 max-h-11 max-w-6xl overflow-y-auto border-2 border-[#dc2626] bg-[#dc2626]/10 px-2 py-1 text-sm leading-4 wrap-anywhere text-[#7f1d1d]"
+          >
+            {downloadError}
+          </div>
+        ) : null}
       </header>
 
       <main className={cn(discussion.layoutClassName, "mx-auto w-full max-w-6xl")}>
