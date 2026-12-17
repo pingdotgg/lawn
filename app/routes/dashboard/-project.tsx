@@ -60,7 +60,11 @@ import { useMoveActions } from "@/lib/dnd/useMoveActions";
 import { useDraggableCard } from "@/lib/dnd/useDraggableCard";
 import type { DragPayload } from "@/lib/dnd/payload";
 import { prefetchHlsRuntime, prefetchMuxPlaybackManifest } from "@/lib/muxPlayback";
-import { useRoutePrewarmIntent } from "@/lib/useRoutePrewarmIntent";
+import {
+  useCardPrewarmIntent,
+  usePreloadRouteCode,
+  useRoutePrewarmIntent,
+} from "@/lib/useRoutePrewarmIntent";
 import {
   VideoWorkflowStatusControl,
   type VideoWorkflowStatus,
@@ -365,17 +369,16 @@ function VideoIntentTarget({
   presenceRef,
 }: VideoIntentTargetProps) {
   const convex = useConvex();
-  const prewarmIntentHandlers = useRoutePrewarmIntent(() => {
-    prewarmVideo(convex, {
-      teamSlug,
-      projectId,
-      videoId,
-    });
-    if (muxPlaybackId) {
-      prefetchHlsRuntime();
-      prefetchMuxPlaybackManifest(muxPlaybackId);
-    }
-  });
+  const prewarmIntentHandlers = useCardPrewarmIntent(
+    videoPath(teamSlug, projectId, videoId),
+    () => {
+      if (muxPlaybackId) {
+        prefetchHlsRuntime();
+        prefetchMuxPlaybackManifest(muxPlaybackId);
+      }
+      return prewarmVideo(convex, { teamSlug, projectId, videoId });
+    },
+  );
   const { ref: dragRef, isDragging } = useDraggableCard<HTMLDivElement>({
     payload: dragPayload,
     disabled: dragDisabled,
@@ -578,6 +581,12 @@ export default function ProjectPage({
     project === undefined ||
     childFolders === undefined ||
     shouldCanonicalize;
+  usePreloadRouteCode(
+    "/dashboard/$teamSlug/$projectId/$videoId",
+    !isLoadingData &&
+      !!project &&
+      videos.some((video) => video.status === "ready" && !!video.muxPlaybackId),
+  );
 
   const handleFilesSelected = useCallback(
     (files: File[]) => {

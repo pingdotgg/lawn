@@ -283,8 +283,8 @@ export default function WatchPage() {
   return (
     <div className="flex h-[100dvh] flex-col bg-[#f0f0e8]">
       {/* Header */}
-      <header className="flex flex-shrink-0 items-center justify-between border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-5 py-3">
-        <div className="flex items-center gap-4">
+      <header className="flex flex-shrink-0 items-center justify-between gap-2 border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-5 py-3">
+        <div className="flex min-w-0 items-center gap-4">
           <Link
             preload="intent"
             to="/"
@@ -293,11 +293,11 @@ export default function WatchPage() {
             lawn
           </Link>
           <div className="h-4 w-[2px] bg-[#1a1a1a]/20" />
-          <h1 className="max-w-[150px] truncate text-base font-black sm:max-w-[300px]">
+          <h1 className="max-w-[150px] min-w-0 truncate text-base font-black sm:max-w-[300px]">
             {video.title}
           </h1>
         </div>
-        <div className="flex items-center gap-3 text-xs text-[#888]">
+        <div className="flex shrink-0 items-center gap-3 text-xs text-[#888]">
           {video.duration && (
             <>
               <span className="hidden text-[#ccc] sm:inline">·</span>

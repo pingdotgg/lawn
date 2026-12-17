@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Users, Plus } from "lucide-react";
 import { CreateTeamDialog } from "@/components/teams/CreateTeamDialog";
 import { teamHomePath } from "@/lib/routes";
+import { usePreloadRouteCode } from "@/lib/useRoutePrewarmIntent";
 import { useDashboardIndexData } from "./-index.data";
 import { prewarmTeam } from "./-team.data";
 import { DashboardHeader } from "@/components/DashboardHeader";
@@ -20,9 +21,12 @@ function DashboardPage() {
   const navigate = useNavigate();
   const { teams } = useDashboardIndexData();
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
-  const currentTeam = teams && pickCurrentTeam(teams, undefined, readLastTeamSlug());
+  const lastTeamSlug = readLastTeamSlug();
+  const currentTeam = teams && pickCurrentTeam(teams, undefined, lastTeamSlug);
   const teamId = currentTeam?._id;
   const teamSlug = currentTeam?.slug;
+
+  usePreloadRouteCode("/dashboard/$teamSlug/", teams === undefined && !!lastTeamSlug);
 
   useEffect(() => {
     if (!teamId || !teamSlug) return;

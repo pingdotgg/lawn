@@ -28,6 +28,7 @@ import type { DragPayload } from "@/lib/dnd/payload";
 import { DashboardSortControl } from "@/components/DashboardSortControl";
 import { sortDashboardItems } from "@/lib/dashboardSort";
 import { useDashboardSort } from "@/lib/useDashboardSort";
+import { usePreloadRouteCode } from "@/lib/useRoutePrewarmIntent";
 import { useRegisterPaletteCommands, type PaletteCommand } from "@/lib/commandPalette";
 
 export default function TeamPage() {
@@ -93,6 +94,10 @@ export default function TeamPage() {
   }, [shouldCanonicalize, context, navigate]);
 
   const isLoadingData = context === undefined || projects === undefined || shouldCanonicalize;
+  usePreloadRouteCode(
+    "/dashboard/$teamSlug/$projectId/",
+    !isLoadingData && !isHeld && !!team && !!sortedProjects[0]?._id,
+  );
 
   const paletteCommands = useMemo<PaletteCommand[]>(
     () => [
