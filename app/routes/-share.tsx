@@ -5,13 +5,7 @@ import { useUser } from "@clerk/tanstack-react-start";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { VideoPlayer, type VideoPlayerHandle } from "@/components/video-player/VideoPlayer";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -59,32 +53,41 @@ type GrantRequest = {
 };
 
 function DownloadFailure({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
   return (
     <div className="ml-auto flex shrink-0 items-center text-foreground">
       <Dialog>
-        <div role="alert">
-          <DialogTrigger className="focus-ring flex h-11 items-center gap-1 text-left text-xs font-bold whitespace-nowrap hover:bg-[#dc2626]/10 sm:gap-2 sm:text-sm lg:h-8">
-            <AlertCircle className="size-4 text-[#dc2626]" aria-hidden="true" />
-            <span className="flex flex-col sm:flex-row sm:gap-3">
-              <span className="sm:hidden">
-                <span className="sr-only">Download </span>Failed
-              </span>
-              <span className="hidden sm:inline">Download failed</span>
-              <span className="text-xs font-medium underline underline-offset-2 sm:self-center">
-                View details
-              </span>
-            </span>
-          </DialogTrigger>
-          <span className="sr-only">{message}</span>
-        </div>
-        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-3 p-4 sm:p-6">
-          <DialogTitle className="pr-8">Download failed</DialogTitle>
-          <DialogDescription
+        <DialogTrigger
+          aria-label="View details"
+          className="focus-ring flex h-11 flex-col items-center justify-center text-xs font-bold whitespace-nowrap hover:bg-[#dc2626]/10 sm:flex-row sm:gap-3 sm:text-sm lg:h-8"
+        >
+          <span className="flex items-center gap-1 sm:gap-2">
+            <AlertCircle className="size-4 text-(--destructive)" aria-hidden="true" />
+            <span className="sm:hidden">Failed</span>
+            <span className="hidden sm:inline">Download failed</span>
+          </span>
+          <span className="text-xs font-medium underline underline-offset-2 max-sm:capitalize">
+            <span className="hidden sm:inline">View </span>details
+          </span>
+        </DialogTrigger>
+        <DialogContent
+          aria-describedby={undefined}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            titleRef.current?.focus();
+          }}
+          className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-3 p-4 sm:p-6 [&>button:focus]:ring-(--accent)"
+        >
+          <DialogTitle ref={titleRef} tabIndex={-1} className="focus-ring mr-8 w-fit">
+            Download failed
+          </DialogTitle>
+          <p
             tabIndex={0}
-            className="focus-ring min-h-0 min-w-0 overflow-y-auto overscroll-contain wrap-anywhere whitespace-pre-wrap text-foreground"
+            className="focus-ring min-h-0 min-w-0 overflow-y-auto overscroll-contain text-sm wrap-anywhere whitespace-pre-wrap text-foreground"
           >
             {message}
-          </DialogDescription>
+          </p>
         </DialogContent>
       </Dialog>
       <button
@@ -564,6 +567,9 @@ export default function SharePage() {
   return (
     <div className="flex h-dvh flex-col bg-[#f0f0e8]">
       <header className="shrink-0 border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-3 py-2 sm:px-6 lg:py-4">
+        <span role="alert" className="sr-only">
+          {downloadError && !isDownloading && "Download failed. View details or retry."}
+        </span>
         <div
           className={cn(
             "mx-auto flex max-w-6xl items-center gap-3",
@@ -577,7 +583,11 @@ export default function SharePage() {
           >
             lawn
           </Link>
-          {discussion.stacked && <h1 className="min-w-0 truncate font-black">{video.title}</h1>}
+          {discussion.stacked && (
+            <h1 className={cn("min-w-0 truncate font-black", downloadError && "max-sm:text-sm")}>
+              {video.title}
+            </h1>
+          )}
           {downloadError && (
             <DownloadFailure
               message={downloadError}
@@ -592,8 +602,8 @@ export default function SharePage() {
             variant="outline"
             size="sm"
             className={cn(
-              "focus-ring shrink-0 aria-disabled:opacity-50 max-lg:h-11",
-              downloadError ? "max-sm:w-11 max-sm:px-0" : "ml-auto",
+              "focus-ring shrink-0 max-lg:h-11",
+              downloadError ? "max-sm:w-11 max-sm:px-0" : "ml-auto aria-disabled:opacity-50",
             )}
             aria-label={downloadError ? "Retry download" : undefined}
             aria-disabled={!grantToken || isDownloading}
