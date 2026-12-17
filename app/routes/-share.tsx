@@ -26,6 +26,8 @@ import {
   MessageSquare,
   Clock,
   Download,
+  Hourglass,
+  LoaderCircle,
   RotateCw,
   Send,
   X,
@@ -59,7 +61,7 @@ function DownloadFailure({ message, onDismiss }: { message: string; onDismiss: (
     <div className="ml-auto flex shrink-0 items-center text-foreground">
       <Dialog>
         <DialogTrigger
-          aria-label="View details"
+          aria-label="Download failed, view details"
           className="focus-ring flex h-11 flex-col items-center justify-center text-xs font-bold whitespace-nowrap hover:bg-[#dc2626]/10 sm:flex-row sm:gap-3 sm:text-sm lg:h-8"
         >
           <span className="flex items-center gap-1 sm:gap-2">
@@ -584,7 +586,10 @@ export default function SharePage() {
             lawn
           </Link>
           {discussion.stacked && (
-            <h1 className={cn("min-w-0 truncate font-black", downloadError && "max-sm:text-sm")}>
+            <h1
+              title={video.title}
+              className={cn("min-w-0 truncate font-black", downloadError && "max-sm:text-sm")}
+            >
               {video.title}
             </h1>
           )}
@@ -612,10 +617,17 @@ export default function SharePage() {
           >
             {downloadError ? (
               <>
-                <RotateCw
-                  aria-hidden="true"
-                  className={cn(isDownloading && "motion-safe:animate-spin")}
-                />
+                {isDownloading ? (
+                  <>
+                    <Hourglass aria-hidden="true" className="motion-safe:hidden" />
+                    <LoaderCircle
+                      aria-hidden="true"
+                      className="hidden motion-safe:block motion-safe:animate-spin"
+                    />
+                  </>
+                ) : (
+                  <RotateCw aria-hidden="true" />
+                )}
                 <span className="hidden sm:inline">Retry</span>
               </>
             ) : (
