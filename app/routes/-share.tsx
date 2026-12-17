@@ -63,13 +63,13 @@ function DownloadFailure({ message, onDismiss }: { message: string; onDismiss: (
         <DialogTrigger className="focus-ring flex h-11 flex-col items-center justify-center text-xs font-bold whitespace-nowrap hover:bg-[#dc2626]/10 sm:flex-row sm:gap-3 sm:text-sm lg:h-8">
           <span className="flex items-center gap-1 sm:gap-2">
             <AlertCircle className="size-4 text-(--destructive)" aria-hidden="true" />
-            <span className="sm:hidden">
-              <span className="sr-only">Download </span>Failed
-            </span>
+            <span className="sm:hidden">Failed</span>
             <span className="hidden sm:inline">Download failed</span>
           </span>
           <span className="text-xs font-medium underline underline-offset-2">
-            <span className="sm:hidden">Details</span>
+            <span className="sm:hidden">
+              Details<span className="sr-only"> for download</span>
+            </span>
             <span className="hidden sm:inline">View details</span>
           </span>
         </DialogTrigger>
@@ -142,7 +142,6 @@ export default function SharePage() {
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const downloadButtonRef = useRef<HTMLButtonElement>(null);
-  const headerTitleRef = useRef<HTMLHeadingElement>(null);
   const [titleTruncated, setTitleTruncated] = useState(false);
   const playerRef = useRef<VideoPlayerHandle | null>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
@@ -166,16 +165,27 @@ export default function SharePage() {
 
   const { shareInfo, videoData, comments } = useShareData({ token, grantToken });
 
-  useLayoutEffect(() => {
-    const heading = headerTitleRef.current;
-    if (!heading) return;
+  const measureHeaderTitle = useCallback(
+    (text: HTMLSpanElement | null) => {
+      const heading = text?.parentElement;
+      if (!text || !heading) return;
 
-    const measure = () => setTitleTruncated(heading.scrollWidth > heading.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(heading);
-    return () => observer.disconnect();
-  }, [discussion.stacked, videoData?.video?.title, downloadError, isDownloading]);
+      const measure = () => {
+        const textWidth = text.getBoundingClientRect().width;
+        setTitleTruncated(textWidth > heading.getBoundingClientRect().width);
+      };
+      measure();
+      const observer = new ResizeObserver(measure);
+      observer.observe(heading);
+      // ResizeObserver doesn't report size changes for inline text.
+      document.fonts.addEventListener("loadingdone", measure);
+      return () => {
+        observer.disconnect();
+        document.fonts.removeEventListener("loadingdone", measure);
+      };
+    },
+    [videoData?.video?.title, downloadError, isDownloading],
+  );
 
   const muxPlaybackId = grantToken ? (videoData?.video?.muxPlaybackId ?? null) : null;
   const playbackSource = selectMuxPlaybackSource({
@@ -605,11 +615,8 @@ export default function SharePage() {
             lawn
           </Link>
           {discussion.stacked && (
-            <h1
-              ref={headerTitleRef}
-              className={cn("min-w-0 truncate font-black", downloadError && "max-sm:text-sm")}
-            >
-              {video.title}
+            <h1 className={cn("min-w-0 truncate font-black", downloadError && "max-sm:text-sm")}>
+              <span ref={measureHeaderTitle}>{video.title}</span>
             </h1>
           )}
           {downloadError && (
