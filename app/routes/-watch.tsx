@@ -22,7 +22,6 @@ import { watchPath } from "@/lib/routes";
 import { formatDuration, formatTimestamp, formatRelativeTime } from "@/lib/utils";
 import { AlertCircle, Layers3, MessageSquare, Clock, Download, Send } from "lucide-react";
 import {
-  DiscussionClose,
   DiscussionSidebar,
   DiscussionToggle,
   useDiscussionSidebar,
@@ -186,7 +185,6 @@ export default function WatchPage() {
 
   function seekToComment(timestampSeconds: number) {
     playerRef.current?.seekTo(timestampSeconds, { play: true });
-    discussion.closeDrawer();
   }
 
   const handleSubmitComment = async (event: React.FormEvent) => {
@@ -353,11 +351,8 @@ export default function WatchPage() {
         </div>
       </header>
 
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div
-          inert={discussion.drawerOpen}
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black"
-        >
+      <div className={discussion.layoutClassName}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black">
           {downloadError ? (
             <div
               role="alert"
@@ -412,7 +407,7 @@ export default function WatchPage() {
 
         <DiscussionSidebar
           discussion={discussion}
-          className="@container overflow-hidden lg:w-80 xl:w-96"
+          className="[container-type:size] overflow-y-auto lg:w-80 xl:w-96"
         >
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#1a1a1a]/10 px-3 py-2 lg:px-5 lg:py-4">
             <h2
@@ -429,10 +424,9 @@ export default function WatchPage() {
                 </span>
               </span>
             )}
-            <DiscussionClose discussion={discussion} />
           </div>
 
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3 lg:p-4">
+          <div className="min-h-24 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3 lg:p-4">
             {comments === undefined ? (
               <p className="text-sm text-[#888]">Loading comments...</p>
             ) : comments.length === 0 ? (
@@ -489,11 +483,11 @@ export default function WatchPage() {
             )}
           </div>
 
-          <div className="shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8] p-3 pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-4 [@media(max-height:30rem)]:pt-2 [@media(max-height:30rem)]:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8] p-3 pb-[max(1rem,env(safe-area-inset-bottom))] lg:p-4 [@container(max-height:26rem)]:pt-2 [@container(max-height:26rem)]:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {isUserLoaded && user ? (
               <form
                 onSubmit={handleSubmitComment}
-                className="grid grid-cols-1 items-center gap-2 [@media(max-height:30rem)]:grid-cols-[minmax(0,1fr)_auto] [@media(max-height:30rem)]:gap-y-1"
+                className="grid grid-cols-1 items-center gap-2 [@container(max-height:26rem)]:grid-cols-[minmax(0,1fr)_auto] [@container(max-height:26rem)]:gap-y-1"
               >
                 <label
                   htmlFor="watch-comment"
@@ -507,17 +501,20 @@ export default function WatchPage() {
                   value={commentText}
                   onChange={(event) => setCommentText(event.target.value)}
                   placeholder="Leave a comment..."
-                  className="min-h-16 min-w-0 text-base lg:min-h-[90px] lg:text-sm [@media(max-height:30rem)]:min-h-0 [@media(max-height:30rem)]:p-2 [@media(max-height:30rem)]:leading-5"
+                  className="min-h-16 min-w-0 text-base lg:min-h-[90px] lg:text-sm [@container(max-height:26rem)]:min-h-0 [@container(max-height:26rem)]:p-2 [@container(max-height:26rem)]:leading-5"
                 />
                 <Button
                   type="submit"
                   size="sm"
                   disabled={!commentText.trim() || isSubmittingComment}
-                  className="w-full max-lg:h-11 [@media(max-height:30rem)]:size-11 [@media(max-height:30rem)]:px-0"
+                  className="w-full max-lg:h-11 [@container(max-height:26rem)]:size-11 [@container(max-height:26rem)]:px-0"
                 >
-                  <Send aria-hidden="true" className="hidden [@media(max-height:30rem)]:block" />
-                  <MessageSquare className="mr-1.5 h-4 w-4 [@media(max-height:30rem)]:hidden" />
-                  <span className="[@media(max-height:30rem)]:sr-only">
+                  <Send
+                    aria-hidden="true"
+                    className="hidden [@container(max-height:26rem)]:block"
+                  />
+                  <MessageSquare className="mr-1.5 h-4 w-4 [@container(max-height:26rem)]:hidden" />
+                  <span className="[@container(max-height:26rem)]:sr-only">
                     {isSubmittingComment ? "Posting..." : "Post comment"}
                   </span>
                 </Button>

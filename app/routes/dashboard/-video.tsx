@@ -30,7 +30,6 @@ import { buildCommentsCsv, buildCommentsCsvFilename } from "@/lib/commentCsv";
 import { triggerTextDownload } from "@/lib/download";
 import { useVideoPresence } from "@/lib/useVideoPresence";
 import {
-  DiscussionClose,
   DiscussionSidebar,
   DiscussionToggle,
   useDiscussionSidebar,
@@ -407,7 +406,7 @@ export default function VideoPage() {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState("");
   const [highlight, setHighlight] = useState<{ id: Id<"comments"> }>();
-  const scrolledHighlight = useRef<typeof highlight>(undefined);
+  const scrolledHighlight = useRef<{ highlight: typeof highlight; stacked: boolean } | null>(null);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
   const discussion = useDiscussionSidebar("dashboard-discussion-sidebar");
@@ -894,7 +893,7 @@ export default function VideoPage() {
     resolvedVideoId,
   ]);
 
-  const { openDiscussion, closeDrawer, open: discussionOpen, sidebarRef } = discussion;
+  const { openDiscussion, open: discussionOpen, sidebarRef, stacked } = discussion;
   const handleMarkerClick = useCallback(
     (comment: { _id: string }) => {
       openDiscussion();
@@ -911,12 +910,13 @@ export default function VideoPage() {
 
   useEffect(() => {
     if (!discussionOpen || !highlight || !commentsThreaded) return;
-    if (scrolledHighlight.current === highlight) return;
+    const last = scrolledHighlight.current;
+    if (last && last.highlight === highlight && last.stacked === stacked) return;
     const target = sidebarRef.current?.querySelector("[data-highlighted]");
     if (!target) return;
     target.scrollIntoView({ block: "nearest" });
-    scrolledHighlight.current = highlight;
-  }, [discussionOpen, highlight, commentsThreaded, sidebarRef]);
+    scrolledHighlight.current = { highlight, stacked };
+  }, [discussionOpen, highlight, commentsThreaded, sidebarRef, stacked]);
 
   const requestDownload = useCallback(async () => {
     if (!video || video.status !== "ready" || !resolvedVideoId) return null;
@@ -929,14 +929,10 @@ export default function VideoPage() {
     }
   }, [getDownloadUrl, video, resolvedVideoId]);
 
-  const handleTimestampClick = useCallback(
-    (time: number) => {
-      playerRef.current?.seekTo(time);
-      closeDrawer();
-      setHighlight(undefined);
-    },
-    [closeDrawer, playerRef],
-  );
+  const handleTimestampClick = useCallback((time: number) => {
+    playerRef.current?.seekTo(time);
+    setHighlight(undefined);
+  }, []);
 
   const handleExportComments = useCallback(() => {
     if (!video || !commentsThreaded?.length) return;
@@ -1319,11 +1315,8 @@ export default function VideoPage() {
         </div>
       </DashboardHeader>
 
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div
-          inert={discussion.drawerOpen}
-          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black"
-        >
+      <div className={discussion.layoutClassName}>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-black">
           {video.status === "processing" && isUsingOriginalFallback && activePlaybackUrl ? (
             <div className="flex flex-shrink-0 items-center gap-2 bg-[#171c17] px-4 py-2 text-sm text-[#e7ede4]">
               <span className="inline-flex h-2.5 w-2.5 animate-pulse rounded-full bg-[#7cb87c]" />
@@ -1533,17 +1526,8 @@ export default function VideoPage() {
               disabled={!commentsThreaded?.length}
             >
               <Download className="h-3.5 w-3.5" />
-              <span
-                className={
-                  discussion.drawerOpen
-                    ? "sr-only @min-[18rem]:not-sr-only"
-                    : "sr-only @min-[16rem]:not-sr-only"
-                }
-              >
-                Export CSV
-              </span>
+              <span className="sr-only @min-[16rem]:not-sr-only">Export CSV</span>
             </Button>
-            <DiscussionClose discussion={discussion} />
           </div>
           <div className="min-h-24 flex-1 overflow-hidden">
             <CommentList

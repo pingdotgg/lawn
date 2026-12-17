@@ -1,87 +1,46 @@
-import {
-  type ComponentProps,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { MessageSquare, PanelRightClose, PanelRightOpen, X } from "lucide-react";
+import { type ComponentProps, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { MessageSquare, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useSidebarCollapsed } from "@/lib/useSidebarCollapsed";
 import { cn } from "@/lib/utils";
 
-const INLINE_DISCUSSION = "(min-width: 48rem), (min-width: 30rem) and (orientation: landscape)";
+const SIDE_BY_SIDE = "(min-width: 48rem), (min-width: 30rem) and (orientation: landscape)";
 
 export function useDiscussionSidebar(id: string) {
   const [collapsed, toggleCollapsed] = useSidebarCollapsed();
-  const [mode, setMode] = useState<"inline" | "inline-open" | "closed" | "drawer">("closed");
-  const drawerOpen = mode === "drawer";
-  const open = mode === "inline" ? !collapsed : mode !== "closed";
-  const triggerRef = useRef<HTMLButtonElement>(null);
+  const [stacked, setStacked] = useState(false);
+  const [revealed, setRevealed] = useState(false);
   const sidebarRef = useRef<HTMLElement>(null);
-  const closeRef = useRef<HTMLButtonElement>(null);
+  const open = stacked || !collapsed || revealed;
 
-  // A rotation changes the presentation, never the saved inline preference.
   useLayoutEffect(() => {
-    const media = window.matchMedia(INLINE_DISCUSSION);
+    const media = window.matchMedia(SIDE_BY_SIDE);
     function update() {
-      const composing = sidebarRef.current?.querySelector("textarea:focus");
-      if (media.matches) setMode(composing ? "inline-open" : "inline");
-      else setMode(composing ? "drawer" : "closed");
+      setStacked(!media.matches);
+      // Keep an active draft or marker visible without changing the saved preference.
+      setRevealed(!!sidebarRef.current?.querySelector("textarea:focus, [data-highlighted]"));
     }
     update();
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
 
-  useLayoutEffect(() => {
-    if (drawerOpen && !sidebarRef.current?.contains(document.activeElement)) {
-      closeRef.current?.focus({ preventScroll: true });
-    }
-  }, [drawerOpen]);
-
   const openDiscussion = useCallback(() => {
-    if (!open) setMode(mode === "closed" ? "drawer" : "inline-open");
-  }, [mode, open]);
-
-  const closeDrawer = useCallback(() => {
-    if (!drawerOpen) return;
-    setMode("closed");
-    triggerRef.current?.focus({ preventScroll: true });
-  }, [drawerOpen]);
-
-  useEffect(() => {
-    if (!drawerOpen) return;
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
-      event.preventDefault();
-      closeDrawer();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [drawerOpen, closeDrawer]);
+    if (!open) setRevealed(true);
+  }, [open]);
 
   function toggle() {
-    if (mode === "closed") openDiscussion();
-    else if (drawerOpen) closeDrawer();
-    else {
-      setMode("inline");
-      if (mode === "inline" || !collapsed) toggleCollapsed();
-    }
+    setRevealed(false);
+    if (!revealed || !collapsed) toggleCollapsed();
   }
 
-  return {
-    id,
-    open,
-    drawerOpen,
-    triggerRef,
-    sidebarRef,
-    closeRef,
-    toggle,
-    openDiscussion,
-    closeDrawer,
-  };
+  // Allow space for a 16:9 frame and the controls, capped to leave room for comments.
+  const layoutClassName = cn(
+    "relative min-h-0 flex-1 overflow-hidden",
+    stacked ? "grid grid-cols-1 grid-rows-[min(54%,calc(56.25vw+5.5rem))_1fr]" : "flex",
+  );
+
+  return { id, stacked, open, sidebarRef, toggle, openDiscussion, layoutClassName };
 }
 
 type DiscussionProps = { discussion: ReturnType<typeof useDiscussionSidebar> };
@@ -91,11 +50,11 @@ export function DiscussionToggle({
   count,
   className,
 }: DiscussionProps & { count?: number; className?: string }) {
+  if (discussion.stacked) return null;
   const Icon = discussion.open ? PanelRightClose : PanelRightOpen;
   const label = discussion.open ? "Hide discussion sidebar" : "Show discussion sidebar";
   return (
     <Button
-      ref={discussion.triggerRef}
       type="button"
       variant="outline"
       size="sm"
@@ -113,25 +72,7 @@ export function DiscussionToggle({
   );
 }
 
-export function DiscussionClose({ discussion }: DiscussionProps) {
-  if (!discussion.drawerOpen) return null;
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon"
-      className="size-11 shrink-0"
-      aria-label="Close discussion"
-      onClick={discussion.closeDrawer}
-      ref={discussion.closeRef}
-    >
-      <X aria-hidden="true" />
-    </Button>
-  );
-}
-
-// Place beside the player in a relative flex row. Inert the player while the drawer is open.
-// Keep the same aside mounted so composing a reply survives toggles and rotation.
+// Keep the same aside mounted so drafts survive toggles and rotation.
 export function DiscussionSidebar({
   discussion,
   className,
@@ -139,31 +80,19 @@ export function DiscussionSidebar({
   style,
 }: DiscussionProps & Pick<ComponentProps<"aside">, "className" | "children" | "style">) {
   return (
-    <>
-      {discussion.drawerOpen && (
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 z-40 bg-black/50"
-          onClick={discussion.closeDrawer}
-        />
+    <aside
+      ref={discussion.sidebarRef}
+      id={discussion.id}
+      aria-labelledby="discussion-title"
+      style={style}
+      className={cn(
+        "relative min-h-0 min-w-0 flex-none flex-col overscroll-contain border-[#1a1a1a] bg-[#f0f0e8] pr-[env(safe-area-inset-right)]",
+        discussion.stacked ? "border-t-2" : "w-[clamp(15rem,38vw,20rem)] border-l-2",
+        discussion.open ? "flex" : "hidden",
+        className,
       )}
-      <aside
-        ref={discussion.sidebarRef}
-        id={discussion.id}
-        role={discussion.drawerOpen ? "dialog" : undefined}
-        aria-labelledby="discussion-title"
-        style={style}
-        className={cn(
-          "min-h-0 min-w-0 flex-none flex-col overscroll-contain border-l-2 border-[#1a1a1a] bg-[#f0f0e8] pr-[env(safe-area-inset-right)]",
-          discussion.drawerOpen
-            ? "absolute inset-y-0 right-0 z-40 w-[min(22rem,90%)]"
-            : "relative w-[clamp(15rem,38vw,20rem)]",
-          discussion.open ? "flex" : "hidden",
-          className,
-        )}
-      >
-        {children}
-      </aside>
-    </>
+    >
+      {children}
+    </aside>
   );
 }

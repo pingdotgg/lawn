@@ -14,12 +14,11 @@ import { useVideoPresence } from "@/lib/useVideoPresence";
 import { VideoWatchers } from "@/components/presence/VideoWatchers";
 import { CommentText } from "@/components/comments/CommentText";
 import {
-  DiscussionClose,
   DiscussionSidebar,
   DiscussionToggle,
   useDiscussionSidebar,
 } from "@/components/comments/DiscussionSidebar";
-import { Lock, Video, AlertCircle, MessageSquare, Clock, Download } from "lucide-react";
+import { Lock, Video, AlertCircle, MessageSquare, Clock, Download, Send } from "lucide-react";
 import {
   prefetchHlsRuntime,
   selectMuxPlaybackSource,
@@ -295,7 +294,6 @@ export default function SharePage() {
 
   function seekToComment(timestampSeconds: number) {
     playerRef.current?.seekTo(timestampSeconds, { play: true });
-    discussion.closeDrawer();
     playerContainerRef.current?.scrollIntoView({ block: "nearest" });
   }
 
@@ -461,6 +459,7 @@ export default function SharePage() {
   }
 
   const video = videoData.video;
+  const playerFirst = shortViewport || discussion.stacked;
 
   return (
     <div className="flex h-dvh flex-col bg-[#f0f0e8]">
@@ -473,6 +472,11 @@ export default function SharePage() {
           >
             lawn
           </Link>
+          {discussion.stacked && (
+            <span aria-hidden="true" className="min-w-0 truncate font-black">
+              {video.title}
+            </span>
+          )}
           <Button
             variant="outline"
             size="sm"
@@ -487,12 +491,11 @@ export default function SharePage() {
         </div>
       </header>
 
-      <main className="relative mx-auto flex min-h-0 w-full max-w-6xl flex-1 overflow-hidden">
+      <main className={cn(discussion.layoutClassName, "mx-auto w-full max-w-6xl")}>
         <div
-          inert={discussion.drawerOpen}
           className={cn(
             "flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto sm:gap-6",
-            !shortViewport && "p-3 sm:p-6",
+            !playerFirst && "p-3 sm:p-6",
           )}
         >
           {downloadError ? (
@@ -504,7 +507,7 @@ export default function SharePage() {
             </div>
           ) : null}
 
-          <div className={cn("wrap-anywhere", shortViewport && "order-1 px-3")}>
+          <div className={cn("wrap-anywhere", playerFirst && "order-1 px-3")}>
             <h1 className="text-xl font-black text-[#1a1a1a] sm:text-2xl">{video.title}</h1>
             {video.description && <p className="mt-1 text-[#888]">{video.description}</p>}
             <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-[#888] sm:gap-4">
@@ -524,7 +527,7 @@ export default function SharePage() {
             ref={playerContainerRef}
             className={cn(
               "shrink-0 overflow-hidden border-y-2 border-[#1a1a1a] sm:border-x-2",
-              shortViewport ? "flex h-full flex-col" : "max-sm:-mx-3",
+              playerFirst ? "flex h-full flex-col" : "max-sm:-mx-3",
             )}
           >
             {playbackSource ? (
@@ -552,7 +555,7 @@ export default function SharePage() {
                   onTimeUpdate={setCurrentTime}
                   onPlaybackIssue={handlePlaybackIssue}
                   allowDownload={false}
-                  controlsBelow={shortViewport}
+                  controlsBelow={playerFirst}
                 />
               </>
             ) : (
@@ -592,9 +595,9 @@ export default function SharePage() {
 
         <DiscussionSidebar
           discussion={discussion}
-          className="@container overflow-y-auto bg-[#e8e8e0] lg:w-80 xl:w-96"
+          className="[container-type:size] overflow-y-auto bg-[#e8e8e0] lg:w-80 xl:w-96"
         >
-          <div className="space-y-4 px-3 pb-4 @xs:px-4">
+          <div className="space-y-4 px-3 pb-4 @xs:px-4 [@container(max-height:26rem)]:space-y-2">
             <div className="sticky top-0 z-10 flex items-center gap-2 bg-[#e8e8e0] py-2">
               <h2 id="discussion-title" className="font-black text-[#1a1a1a]">
                 Comments
@@ -602,30 +605,44 @@ export default function SharePage() {
               <span className="ml-auto font-mono text-xs text-[#888]">
                 {formatTimestamp(currentTime)}
               </span>
-              <DiscussionClose discussion={discussion} />
             </div>
 
             {isUserLoaded && user ? (
-              <form onSubmit={handleSubmitComment} className="space-y-2">
-                <div className="flex items-center gap-2 text-xs text-[#666]">
+              <form
+                onSubmit={handleSubmitComment}
+                className="grid grid-cols-1 items-center gap-2 [@container(max-height:26rem)]:grid-cols-[minmax(0,1fr)_auto]"
+              >
+                <label
+                  htmlFor="share-comment"
+                  className="flex items-center gap-2 text-xs text-[#666] [@container(max-height:26rem)]:sr-only"
+                >
                   <Clock className="h-3.5 w-3.5" />
                   Comment at {formatTimestamp(currentTime)}
-                </div>
+                </label>
                 <Textarea
+                  id="share-comment"
                   value={commentText}
                   onChange={(event) => setCommentText(event.target.value)}
                   placeholder="Leave a comment..."
-                  className="min-h-[90px] max-lg:text-base"
+                  className="min-h-[90px] min-w-0 max-lg:text-base [@container(max-height:26rem)]:min-h-0 [@container(max-height:26rem)]:p-2 [@container(max-height:26rem)]:leading-5"
                 />
-                {commentError ? <p className="text-xs text-[#dc2626]">{commentError}</p> : null}
                 <Button
                   type="submit"
-                  className="max-w-full @max-xs:px-2 @max-xs:text-xs"
+                  className="max-w-full justify-self-start @max-xs:px-2 @max-xs:text-xs [@container(max-height:26rem)]:size-11 [@container(max-height:26rem)]:px-0"
                   disabled={!commentText.trim() || isSubmittingComment}
                 >
-                  <MessageSquare className="mr-1.5 h-4 w-4" />
-                  {isSubmittingComment ? "Posting..." : "Post comment"}
+                  <Send
+                    aria-hidden="true"
+                    className="hidden [@container(max-height:26rem)]:block"
+                  />
+                  <MessageSquare className="mr-1.5 h-4 w-4 [@container(max-height:26rem)]:hidden" />
+                  <span className="[@container(max-height:26rem)]:sr-only">
+                    {isSubmittingComment ? "Posting..." : "Post comment"}
+                  </span>
                 </Button>
+                {commentError ? (
+                  <p className="col-span-full text-xs text-[#dc2626]">{commentError}</p>
+                ) : null}
               </form>
             ) : (
               <Button
