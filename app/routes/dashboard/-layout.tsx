@@ -4,6 +4,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -52,6 +53,18 @@ function SearchLoader({
   setOpen: (open: boolean) => void;
 }) {
   const [failed, setFailed] = useState(false);
+  const loaderRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const loader = loaderRef.current;
+    const origin = document.activeElement;
+    return () => {
+      // Restore focus before the dialog records where to return on close.
+      if (loader?.contains(document.activeElement) && origin instanceof HTMLElement) {
+        origin.focus({ preventScroll: true });
+      }
+    };
+  }, []);
 
   useEffect(() => {
     void import("./-commandPalette").then(onLoad, () => setFailed(true));
@@ -65,7 +78,10 @@ function SearchLoader({
   }, [onLoad, setOpen]);
 
   return (
-    <div className="fixed top-16 right-4 z-50 flex gap-3 bg-[#f0f0e8] px-3 py-2 text-sm">
+    <div
+      ref={loaderRef}
+      className="fixed top-16 right-4 z-50 flex gap-3 bg-[#f0f0e8] px-3 py-2 text-sm"
+    >
       {failed ? (
         <>
           <p role="alert">Couldn’t load search.</p>
