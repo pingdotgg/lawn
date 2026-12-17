@@ -5,6 +5,13 @@ import { useUser } from "@clerk/tanstack-react-start";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { VideoPlayer, type VideoPlayerHandle } from "@/components/video-player/VideoPlayer";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -18,7 +25,17 @@ import {
   DiscussionToggle,
   useDiscussionSidebar,
 } from "@/components/comments/DiscussionSidebar";
-import { Lock, Video, AlertCircle, MessageSquare, Clock, Download, Send } from "lucide-react";
+import {
+  Lock,
+  Video,
+  AlertCircle,
+  MessageSquare,
+  Clock,
+  Download,
+  RotateCw,
+  Send,
+  X,
+} from "lucide-react";
 import {
   prefetchHlsRuntime,
   selectMuxPlaybackSource,
@@ -40,6 +57,47 @@ type GrantRequest = {
   shareToken: string;
   requestId: number;
 };
+
+function DownloadFailure({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  return (
+    <div className="ml-auto flex shrink-0 items-center text-foreground">
+      <Dialog>
+        <div role="alert">
+          <DialogTrigger className="focus-ring flex h-11 items-center gap-1 text-left text-xs font-bold whitespace-nowrap hover:bg-[#dc2626]/10 sm:gap-2 sm:text-sm lg:h-8">
+            <AlertCircle className="size-4 text-[#dc2626]" aria-hidden="true" />
+            <span className="flex flex-col sm:flex-row sm:gap-3">
+              <span className="sm:hidden">
+                <span className="sr-only">Download </span>Failed
+              </span>
+              <span className="hidden sm:inline">Download failed</span>
+              <span className="text-xs font-medium underline underline-offset-2 sm:self-center">
+                View details
+              </span>
+            </span>
+          </DialogTrigger>
+          <span className="sr-only">{message}</span>
+        </div>
+        <DialogContent className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-3 p-4 sm:p-6">
+          <DialogTitle className="pr-8">Download failed</DialogTitle>
+          <DialogDescription
+            tabIndex={0}
+            className="focus-ring min-h-0 min-w-0 overflow-y-auto overscroll-contain wrap-anywhere whitespace-pre-wrap text-foreground"
+          >
+            {message}
+          </DialogDescription>
+        </DialogContent>
+      </Dialog>
+      <button
+        type="button"
+        aria-label="Dismiss download error"
+        onClick={onDismiss}
+        className="focus-ring grid size-11 place-items-center hover:bg-[#e8e8e0] lg:ml-2 lg:size-8"
+      >
+        <X className="size-4" aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
 
 export default function SharePage() {
   const params = useParams({ strict: false });
@@ -78,6 +136,7 @@ export default function SharePage() {
   const [commentError, setCommentError] = useState<string | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const downloadButtonRef = useRef<HTMLButtonElement>(null);
   const playerRef = useRef<VideoPlayerHandle | null>(null);
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const grantRequestIdRef = useRef(0);
@@ -320,15 +379,17 @@ export default function SharePage() {
   const handleDownload = useCallback(async () => {
     if (!grantToken || isDownloading) return;
 
-    setDownloadError(null);
     setIsDownloading(true);
     try {
       const result = await getDownloadUrl({ grantToken });
       triggerDownload(result.url, result.filename);
+      setDownloadError(null);
     } catch (error) {
       console.error("Failed to prepare shared download:", error);
       setDownloadError(
-        error instanceof Error ? error.message : "Unable to prepare this download right now.",
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : "Unable to prepare this download right now.",
       );
     } finally {
       setIsDownloading(false);
@@ -503,35 +564,59 @@ export default function SharePage() {
   return (
     <div className="flex h-dvh flex-col bg-[#f0f0e8]">
       <header className="shrink-0 border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-3 py-2 sm:px-6 lg:py-4">
-        <div className="mx-auto flex max-w-6xl items-center gap-3">
+        <div
+          className={cn(
+            "mx-auto flex max-w-6xl items-center gap-3",
+            downloadError && "max-sm:gap-1",
+          )}
+        >
           <Link
             preload="intent"
             to="/"
-            className="flex items-center gap-2 text-sm font-bold text-[#888] hover:text-[#1a1a1a] max-sm:min-h-11 max-sm:min-w-11"
+            className="focus-ring flex shrink-0 items-center gap-2 text-sm font-bold text-[#888] hover:text-[#1a1a1a] max-sm:min-h-11 max-sm:min-w-11"
           >
             lawn
           </Link>
           {discussion.stacked && <h1 className="min-w-0 truncate font-black">{video.title}</h1>}
+          {downloadError && (
+            <DownloadFailure
+              message={downloadError}
+              onDismiss={() => {
+                setDownloadError(null);
+                downloadButtonRef.current?.focus();
+              }}
+            />
+          )}
           <Button
+            ref={downloadButtonRef}
             variant="outline"
             size="sm"
-            className="ml-auto max-lg:h-11"
+            className={cn(
+              "focus-ring shrink-0 aria-disabled:opacity-50 max-lg:h-11",
+              downloadError ? "max-sm:w-11 max-sm:px-0" : "ml-auto",
+            )}
+            aria-label={downloadError ? "Retry download" : undefined}
+            aria-disabled={!grantToken || isDownloading}
+            aria-busy={isDownloading}
             onClick={() => void handleDownload()}
-            disabled={!grantToken || isDownloading}
           >
-            <Download className="h-4 w-4" />
-            {isDownloading ? "Preparing..." : "Download"}
+            {downloadError ? (
+              <>
+                <RotateCw
+                  aria-hidden="true"
+                  className={cn(isDownloading && "motion-safe:animate-spin")}
+                />
+                <span className="hidden sm:inline">Retry</span>
+              </>
+            ) : (
+              <>
+                <Download aria-hidden="true" />
+                {isDownloading ? "Preparing..." : "Download"}
+              </>
+            )}
           </Button>
           <DiscussionToggle discussion={discussion} count={comments?.length} />
         </div>
-        {downloadError ? (
-          <div
-            role="alert"
-            className="mx-auto mt-1 max-h-11 max-w-6xl overflow-y-auto border-2 border-[#dc2626] bg-[#dc2626]/10 px-2 py-1 text-sm leading-4 wrap-anywhere text-[#7f1d1d]"
-          >
-            {downloadError}
-          </div>
-        ) : null}
       </header>
 
       <main className={cn(discussion.layoutClassName, "mx-auto w-full max-w-6xl")}>
