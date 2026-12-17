@@ -407,6 +407,7 @@ export default function VideoPage() {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState("");
   const [highlight, setHighlight] = useState<{ id: Id<"comments"> }>();
+  const scrolledHighlight = useRef<typeof highlight>(undefined);
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
   const discussion = useDiscussionSidebar("dashboard-discussion-sidebar");
@@ -910,7 +911,11 @@ export default function VideoPage() {
 
   useEffect(() => {
     if (!discussionOpen || !highlight || !commentsThreaded) return;
-    sidebarRef.current?.querySelector("[data-highlighted]")?.scrollIntoView({ block: "nearest" });
+    if (scrolledHighlight.current === highlight) return;
+    const target = sidebarRef.current?.querySelector("[data-highlighted]");
+    if (!target) return;
+    target.scrollIntoView({ block: "nearest" });
+    scrolledHighlight.current = highlight;
   }, [discussionOpen, highlight, commentsThreaded, sidebarRef]);
 
   const requestDownload = useCallback(async () => {
@@ -1515,7 +1520,7 @@ export default function VideoPage() {
             >
               Discussion
               {comments && comments.length > 0 && (
-                <span className="truncate text-xs font-medium text-(--foreground-muted)">
+                <span className="shrink-0 text-xs font-medium text-(--foreground-muted)">
                   {comments.length}
                 </span>
               )}
@@ -1528,7 +1533,15 @@ export default function VideoPage() {
               disabled={!commentsThreaded?.length}
             >
               <Download className="h-3.5 w-3.5" />
-              <span className="sr-only @min-[16rem]:not-sr-only">Export CSV</span>
+              <span
+                className={
+                  discussion.drawerOpen
+                    ? "sr-only @min-[18rem]:not-sr-only"
+                    : "sr-only @min-[16rem]:not-sr-only"
+                }
+              >
+                Export CSV
+              </span>
             </Button>
             <DiscussionClose discussion={discussion} />
           </div>
