@@ -59,7 +59,7 @@ export default function Homepage() {
       {/* Minimal nav */}
       <nav
         data-scrolled={scrolled || undefined}
-        className="group fixed top-0 z-50 flex w-full items-center justify-between bg-transparent px-3 py-2.5 text-[#f0f0e8] drop-shadow-md transition-all duration-200 data-scrolled:border-b-2 data-scrolled:border-[#1a1a1a] data-scrolled:bg-[#f0f0e8] data-scrolled:text-[#1a1a1a] data-scrolled:drop-shadow-none sm:px-6 sm:py-4"
+        className="group fixed top-0 z-50 flex w-full items-center justify-between px-3 py-2.5 transition-all duration-200 not-data-scrolled:text-background not-data-scrolled:drop-shadow-md data-scrolled:border-b-2 data-scrolled:border-foreground! data-scrolled:bg-background data-scrolled:text-foreground sm:px-6 sm:py-4"
       >
         <div className="flex items-center gap-4">
           <span className="text-xl font-black tracking-tighter opacity-0 transition-opacity duration-200 group-data-scrolled:opacity-100">
@@ -75,7 +75,7 @@ export default function Homepage() {
           </Link>
           <Link
             to="/sign-in"
-            className="inline-flex min-w-[76px] justify-center border-2 border-[#f0f0e8] px-4 py-2 transition-colors group-data-scrolled:border-[#1a1a1a] hover:bg-[#f0f0e8] hover:text-[#1a1a1a] group-data-scrolled:hover:bg-[#1a1a1a] group-data-scrolled:hover:text-[#f0f0e8] max-sm:min-h-11 max-sm:items-center"
+            className="inline-flex min-w-[76px] justify-center border-2 px-4 py-2 transition-colors group-not-data-scrolled:border-background! group-data-scrolled:border-foreground! group-not-data-scrolled:hover:bg-background group-not-data-scrolled:hover:text-foreground group-data-scrolled:hover:bg-foreground group-data-scrolled:hover:text-background max-sm:min-h-11 max-sm:items-center"
           >
             Log in
           </Link>
