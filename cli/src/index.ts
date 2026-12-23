@@ -164,7 +164,7 @@ async function run([name, ...args]: string[]) {
         return upload(token, first, { resume: values.resume });
       }
       const { folder } = values;
-      if (!folder) throw new Error("Pass the destination with --folder <folder>.");
+      if (!folder) throw new Error("Pass the destination with --folder <path or id>.");
       if (values.title && positionals.length > 1) {
         throw new Error("--title names one video. Upload files one at a time to title them.");
       }
@@ -180,7 +180,7 @@ async function run([name, ...args]: string[]) {
             await upload(
               token,
               path,
-              { folder },
+              { folder, team: values.team },
               { title: values.title, description: values.description },
             ),
           );

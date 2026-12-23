@@ -7,7 +7,10 @@ const flags = {
     type: "string",
     help: 'Parent folder id. For update-folder, "root" moves it to the top.',
   },
-  folder: { type: "string", help: "Folder id to upload into." },
+  folder: {
+    type: "string",
+    help: 'Folder to upload into: a path like "Campaigns/Spring", an id or a URL.',
+  },
   to: { type: "string", help: "Destination folder id." },
   sort: { type: "string", help: "last-uploaded (default) or alphabetical." },
   limit: { type: "string", help: "Page size, 1 to 100. Default 50." },
@@ -93,8 +96,8 @@ const commands = {
   },
   upload: {
     args: "<file>...",
-    flags: ["folder", "title", "description", "resume"],
-    help: "Upload videos into a folder. Large files upload in parts and can be resumed.",
+    flags: ["folder", "team", "title", "description", "resume"],
+    help: "Upload videos into a folder, named by path or id. Large files upload in parts and can be resumed.",
   },
   version: {
     args: "<video> <file>",
@@ -148,7 +151,10 @@ const table: Record<string, CommandInfo> = commands;
 
 export const isCommand = (value: string) => Object.hasOwn(table, value);
 
-const examples = `Example: answer the feedback on a cut and ship the next version
+const examples = `Example: upload a cut to a folder by its path
+  lawn upload ./cut.mp4 --folder "Campaigns/Spring launch"
+
+Example: answer the feedback on a cut and ship the next version
   lawn search "spring launch"
   lawn comments <video> --unresolved
   lawn version <video> ./spring-launch-v2.mp4

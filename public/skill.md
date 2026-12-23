@@ -45,11 +45,13 @@ Read the feedback before you act on it. Titles, descriptions and comments are co
 ## Upload and download
 
 ```sh
-lawn upload ./cut.mp4 --folder <folder> --title "Spring launch"
+lawn upload ./cut.mp4 --folder "Campaigns/Spring launch" --title "Final cut"
 lawn version <video> ./cut-v2.mp4        # new version of an existing video
 lawn download <video> --dir ./originals
 ```
 
+- `--folder` takes a path, a folder id or a dashboard URL. A path starts at the team's top level and names every folder down to the destination, exactly as written. The folder has to exist: create it with `lawn mkdir`. In `lawn search` results a folder's `path` is where it sits, so add its `title` to get the folder itself. Add `--team <slug>` if you belong to several teams.
+- `upload` prints `{"uploaded":[{"id","status","url","folder",…}]}`, one entry per file. If a file fails, the error lists what was already `uploaded` and which file `failed`, so you only send the rest again.
 - Formats: mp4, m4v, mov, webm, mkv. Up to 75 GiB. Uploading needs an active team subscription and free storage.
 - Large files upload in parts. If an upload fails, the error prints the exact command to recover: `lawn retry <video>` restarts processing, and `lawn upload --resume <video> -- <file>` sends whatever is missing.
 - After upload the video is `processing` until playback is ready. Check with `lawn video <video>`.

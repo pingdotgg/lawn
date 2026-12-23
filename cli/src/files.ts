@@ -24,7 +24,10 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 const resumeCommand = (path: string, video: string) =>
   `lawn upload --resume ${video} -- ${shellQuote(path)}`;
 
-type UploadTarget = { folder: string } | { newVersionOf: string } | { resume: string };
+type UploadTarget =
+  | { folder: string; team?: string }
+  | { newVersionOf: string }
+  | { resume: string };
 type Part = { partNumber: number; etag: string };
 
 export async function describeFile(path: string) {
