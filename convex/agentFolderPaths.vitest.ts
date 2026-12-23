@@ -94,5 +94,9 @@ test("a missing, partial or foreign folder is refused", async () => {
   await expect(resolve("solo", "campaigns/spring")).rejects.toThrow("match names exactly");
   await expect(resolve("solo", " / ")).rejects.toThrow("Name a folder");
   await expect(resolve("solo", orchardCampaigns)).rejects.toThrow("No folder");
+  // Shaped like a real id, so it is never tried as a path.
+  await expect(resolve("both", "jx7000000000000000000000000000zz")).rejects.toThrow(
+    "Folder not found",
+  );
   await expect(resolve("solo", "Campaigns", "orchard")).rejects.toThrow("No team by that name");
 });

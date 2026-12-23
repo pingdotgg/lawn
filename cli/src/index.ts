@@ -8,11 +8,9 @@ import {
   login,
   logout,
   message,
-  object,
   PRODUCTION_ORIGIN,
   readToken,
   request,
-  text,
 } from "./client";
 import { help, integer, isCommand, parse } from "./commands";
 import { describeFile, download, upload } from "./files";
@@ -182,13 +180,14 @@ async function run([name, ...args]: string[]) {
       let target: { folder: string; team?: string } = { folder, team: values.team };
       for (const path of positionals) {
         try {
-          const video = await upload(token, path, target, {
-            title: values.title,
-            description: values.description,
-          });
-          uploaded.push(video);
-          // The rest go to the same folder by id, even if its path changes meanwhile.
-          target = { folder: text(object(video.folder).id) };
+          const details = { title: values.title, description: values.description };
+          uploaded.push(
+            await upload(token, path, target, details, (started) => {
+              // The rest go to this same folder by id, even if its path changes
+              // or this video is moved meanwhile.
+              if (typeof started.folder === "string") target = { folder: started.folder };
+            }),
+          );
         } catch (error) {
           // Report what did finish, so nothing gets uploaded twice on a retry.
           throw new CliError(message(error), { uploaded, failed: path });

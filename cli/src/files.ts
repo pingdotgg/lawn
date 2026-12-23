@@ -140,11 +140,13 @@ export async function upload(
   path: string,
   target: UploadTarget,
   details: { title?: string; description?: string } = {},
+  onStart?: (started: Json) => void,
 ) {
   const file = await describeFile(path);
   const started = await request("upload-start", { ...target, ...details, ...file }, token);
   const video = text(started.video);
   const plan = object(started.upload);
+  onStart?.(started);
 
   // Step one: get the bytes into storage, the way the server asked.
   let uploadedParts: Part[] | undefined;

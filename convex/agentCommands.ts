@@ -892,6 +892,7 @@ export const commands: Record<string, AgentCommand> = {
         }
       }
 
+      const destination = folder ? await resolveFolder(ctx, agent, folder, input.team) : undefined;
       const video =
         resume ??
         (newVersionOf
@@ -906,7 +907,7 @@ export const commands: Record<string, AgentCommand> = {
           : await ctx.runMutation(internal.agentApi.videosCreate, {
               ...as(agent),
               // Checked above: without resume or newVersionOf there is a folder.
-              projectId: await resolveFolder(ctx, agent, folder!, input.team),
+              projectId: destination!,
               title: input.title ?? filename.replace(/\.[^.]+$/, ""),
               description: input.description,
               fileSize,
@@ -921,7 +922,7 @@ export const commands: Record<string, AgentCommand> = {
           fileSize,
           contentType,
         });
-        return { video, upload: uploadPlan(upload) };
+        return { video, folder: destination, upload: uploadPlan(upload) };
       } catch (error) {
         // Do not leave a record waiting for a file that will never arrive.
         if (!resume) {
