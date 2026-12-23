@@ -8,9 +8,11 @@ import {
   login,
   logout,
   message,
+  object,
   PRODUCTION_ORIGIN,
   readToken,
   request,
+  text,
 } from "./client";
 import { help, integer, isCommand, parse } from "./commands";
 import { describeFile, download, upload } from "./files";
@@ -161,6 +163,9 @@ async function run([name, ...args]: string[]) {
     case "upload": {
       if (values.resume) {
         if (positionals.length !== 1) throw new Error("--resume continues one file at a time.");
+        if (Object.keys(values).length > 1) {
+          throw new Error("--resume keeps the video's folder and details. Pass no other options.");
+        }
         return upload(token, first, { resume: values.resume });
       }
       const { folder } = values;
@@ -174,16 +179,16 @@ async function run([name, ...args]: string[]) {
 
       // One at a time: each file already uploads its parts in parallel.
       const uploaded: Json[] = [];
+      let target: { folder: string; team?: string } = { folder, team: values.team };
       for (const path of positionals) {
         try {
-          uploaded.push(
-            await upload(
-              token,
-              path,
-              { folder, team: values.team },
-              { title: values.title, description: values.description },
-            ),
-          );
+          const video = await upload(token, path, target, {
+            title: values.title,
+            description: values.description,
+          });
+          uploaded.push(video);
+          // The rest go to the same folder by id, even if its path changes meanwhile.
+          target = { folder: text(object(video.folder).id) };
         } catch (error) {
           // Report what did finish, so nothing gets uploaded twice on a retry.
           throw new CliError(message(error), { uploaded, failed: path });

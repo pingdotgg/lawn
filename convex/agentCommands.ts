@@ -178,6 +178,9 @@ const normalizePath = (path: string) =>
     .filter(Boolean)
     .join("/");
 
+// What every Convex document id looks like: 31 to 37 characters of lowercase base32.
+const CONVEX_ID_SHAPE = /^[0-9a-hjkmnp-tv-z]{31,37}$/;
+
 /**
  * The folder an agent named by id, dashboard URL or path ("Campaigns/Spring").
  * An id always wins and carries its own team. A path is looked up in one team.
@@ -199,7 +202,10 @@ export async function resolveFolder(
     }
     return context.project._id;
   }
-  if (/^https?:\/\//.test(folder)) throw fail(404, "Folder not found.");
+  // A URL or an id that leads nowhere is a mistake to report, not a path to try.
+  if (/^https?:\/\//.test(folder) || CONVEX_ID_SHAPE.test(value)) {
+    throw fail(404, "Folder not found.");
+  }
 
   const path = normalizePath(folder);
   if (!path) throw fail(400, "Name a folder. Videos cannot be uploaded to the top of a team.");
@@ -216,7 +222,7 @@ export async function resolveFolder(
   }
   throw fail(
     404,
-    `No folder "${path}" in team ${selected.slug}. Paths start at the team's top level and match names exactly. Run folders to list them, or mkdir to create one.`,
+    `No folder "${path}" in team ${selected.slug}. Paths start at the team's top level and match names exactly. Run folders to see what is there. To create it, run mkdir once per missing folder, with its parent's id as parent.`,
   );
 }
 
