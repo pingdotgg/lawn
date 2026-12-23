@@ -161,10 +161,13 @@ async function run([name, ...args]: string[]) {
     case "upload": {
       if (values.resume) {
         if (positionals.length !== 1) throw new Error("--resume continues one file at a time.");
+        if (Object.keys(values).length > 1) {
+          throw new Error("--resume keeps the video's folder and details. Pass no other options.");
+        }
         return upload(token, first, { resume: values.resume });
       }
       const { folder } = values;
-      if (!folder) throw new Error("Pass the destination with --folder <folder>.");
+      if (!folder) throw new Error("Pass the destination with --folder <path or id>.");
       if (values.title && positionals.length > 1) {
         throw new Error("--title names one video. Upload files one at a time to title them.");
       }
@@ -174,15 +177,16 @@ async function run([name, ...args]: string[]) {
 
       // One at a time: each file already uploads its parts in parallel.
       const uploaded: Json[] = [];
+      let target: { folder: string; team?: string } = { folder, team: values.team };
       for (const path of positionals) {
         try {
+          const details = { title: values.title, description: values.description };
           uploaded.push(
-            await upload(
-              token,
-              path,
-              { folder },
-              { title: values.title, description: values.description },
-            ),
+            await upload(token, path, target, details, (started) => {
+              // The rest go to this same folder by id, even if its path changes
+              // or this video is moved meanwhile.
+              if (typeof started.folder === "string") target = { folder: started.folder };
+            }),
           );
         } catch (error) {
           // Report what did finish, so nothing gets uploaded twice on a retry.

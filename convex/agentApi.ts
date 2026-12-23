@@ -25,6 +25,7 @@ export const searchSearch = agentTwinQuery(search.search);
 
 export const projectsList = agentTwinQuery(projects.list);
 export const projectsListChildren = agentTwinQuery(projects.listChildren);
+export const projectsListForMove = agentTwinQuery(projects.listForMove);
 export const projectsBreadcrumb = agentTwinQuery(projects.breadcrumb);
 export const projectsGet = agentTwinQuery(projects.get);
 

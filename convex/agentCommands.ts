@@ -168,6 +168,64 @@ async function resolveContext(
   return { team: context.team, project: context.project, video: context.video };
 }
 
+// Compares paths however they were typed: "A/B", "/A/B/" and the "A / B" that
+// lawn prints are the same place. Whole paths are compared, never split into
+// names, because a folder name can itself contain a slash.
+const normalizePath = (path: string) =>
+  path
+    .split("/")
+    .map((part) => part.trim())
+    .filter(Boolean)
+    .join("/");
+
+// What every Convex document id looks like: 31 to 37 characters of lowercase base32.
+const CONVEX_ID_SHAPE = /^[0-9a-hjkmnp-tv-z]{31,37}$/;
+
+/**
+ * The folder an agent named by id, dashboard URL or path ("Campaigns/Spring").
+ * An id always wins and carries its own team. A path is looked up in one team.
+ */
+export async function resolveFolder(
+  ctx: ActionCtx,
+  agent: Agent,
+  folder: string,
+  teamSelector: string | undefined,
+): Promise<Id<"projects">> {
+  const value = idFromDashboardUrl(folder, "projects");
+  const context = await ctx.runQuery(internal.agentApi.workspaceResolveContext, {
+    ...as(agent),
+    projectId: value,
+  });
+  if (context?.project) {
+    if (teamSelector && (await resolveTeam(ctx, agent, teamSelector)).id !== context.team._id) {
+      throw fail(400, `That folder belongs to another team: ${context.team.slug}.`);
+    }
+    return context.project._id;
+  }
+  // A URL or an id that leads nowhere is a mistake to report, not a path to try.
+  if (/^https?:\/\//.test(folder) || CONVEX_ID_SHAPE.test(value)) {
+    throw fail(404, "Folder not found.");
+  }
+
+  const path = normalizePath(folder);
+  if (!path) throw fail(400, "Name a folder. Videos cannot be uploaded to the top of a team.");
+  const selected = await resolveTeam(ctx, agent, teamSelector);
+  const folders = await ctx.runQuery(internal.agentApi.projectsListForMove, {
+    ...as(agent),
+    teamId: selected.id,
+  });
+  const matches = folders.filter((item) => normalizePath(item.path) === path);
+  if (matches.length === 1) return matches[0]._id;
+  if (matches.length > 1) {
+    const ids = matches.map((item) => item._id).join(", ");
+    throw fail(400, `Several folders share the path "${path}". Pass one by id: ${ids}.`);
+  }
+  throw fail(
+    404,
+    `No folder "${path}" in team ${selected.slug}. Paths start at the team's top level and match names exactly. Run folders to see what is there. To create it, run mkdir once per missing folder, with its parent's id as parent.`,
+  );
+}
+
 // Threads are one level deep: a reply to a reply would never be shown. So a
 // reply always attaches to the top-level comment of the thread it answers.
 async function threadRoot(
@@ -795,7 +853,13 @@ export const commands: Record<string, AgentCommand> = {
     kind: "write",
     mcp: false,
     input: z.strictObject({
-      folder: folderId.optional().describe("Upload a new video into this folder."),
+      folder: z
+        .string()
+        .min(1)
+        .max(2000)
+        .optional()
+        .describe("Upload a new video into this folder: its id, dashboard URL or path."),
+      team,
       newVersionOf: videoId.optional().describe("Upload a new version of this video."),
       resume: videoId.optional().describe("Continue an upload this video already started."),
       title: z.string().trim().min(1).max(300).optional(),
@@ -828,6 +892,7 @@ export const commands: Record<string, AgentCommand> = {
         }
       }
 
+      const destination = folder ? await resolveFolder(ctx, agent, folder, input.team) : undefined;
       const video =
         resume ??
         (newVersionOf
@@ -842,7 +907,7 @@ export const commands: Record<string, AgentCommand> = {
           : await ctx.runMutation(internal.agentApi.videosCreate, {
               ...as(agent),
               // Checked above: without resume or newVersionOf there is a folder.
-              projectId: folder!,
+              projectId: destination!,
               title: input.title ?? filename.replace(/\.[^.]+$/, ""),
               description: input.description,
               fileSize,
@@ -857,7 +922,7 @@ export const commands: Record<string, AgentCommand> = {
           fileSize,
           contentType,
         });
-        return { video, upload: uploadPlan(upload) };
+        return { video, folder: destination, upload: uploadPlan(upload) };
       } catch (error) {
         // Do not leave a record waiting for a file that will never arrive.
         if (!resume) {
