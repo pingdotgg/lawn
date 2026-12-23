@@ -79,7 +79,7 @@ export default function TeamSettingsPage() {
   const reconciledTeamIdRef = useRef<string | null>(null);
   const [isEditingName, setIsEditingName] = useState(false);
   const [editedName, setEditedName] = useState("");
-  const [memberDialogOpen, setMemberDialogOpen] = useState(false);
+  const [memberDialogOpen, setMemberDialogOpen] = useState<boolean>();
   const [isCheckingOutPlan, setIsCheckingOutPlan] = useState<BillingPlan | null>(null);
   const [isChangingPlan, setIsChangingPlan] = useState<BillingPlan | null>(null);
   const [isOpeningPortal, setIsOpeningPortal] = useState(false);
@@ -88,7 +88,7 @@ export default function TeamSettingsPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const prewarmTeamIntentHandlers = useRoutePrewarmIntent(() => {
     if (!team?.slug) return;
-    return prewarmTeam(convex, { teamSlug: team.slug });
+    return prewarmTeam(convex, { teamSlug: team.slug, teamId: team._id });
   });
 
   const canonicalSettingsPath = context ? `${context.canonicalPath}/settings` : null;
@@ -155,13 +155,13 @@ export default function TeamSettingsPage() {
   const isAdmin = team.role === "owner" || team.role === "admin";
   const plan = billing?.plan ?? normalizeTeamPlan(team.plan);
   const planConfig = BILLING_PLANS[plan];
-  const hasActiveSubscription = billing?.hasActiveSubscription ?? false;
+  const hasActiveSubscription = billing?.hasActiveSubscription;
   const subscriptionStatus = billing?.subscriptionStatus ?? "not_subscribed";
   const isTrialing = subscriptionStatus === "trialing";
   const hasPortalAccess = isOwner && Boolean(billing?.stripeCustomerId);
-  const currentPlanLabel = hasActiveSubscription ? planConfig.label : "Unpaid";
+  const currentPlanLabel = !billing ? "—" : hasActiveSubscription ? planConfig.label : "Unpaid";
   const liveSubscriptionCount = billing?.liveSubscriptionCount ?? 0;
-  const canDeleteTeam = isOwner && liveSubscriptionCount === 0;
+  const canDeleteTeam = isOwner && billing?.liveSubscriptionCount === 0;
 
   const storageUsed = billing?.storageUsedBytes ?? 0;
   const storageLimit = planConfig.storageLimitBytes;
@@ -351,9 +351,9 @@ export default function TeamSettingsPage() {
                   <Badge variant={isTrialing ? "warning" : "success"}>
                     {isTrialing ? "Trialing" : "Active"}
                   </Badge>
-                ) : (
+                ) : billing ? (
                   <Badge variant="warning">{subscriptionStatus}</Badge>
-                )}
+                ) : null}
               </div>
               {isTrialing && typeof billing?.currentPeriodEnd === "number" && (
                 <p className="mt-2 text-xs text-[#888]">
@@ -430,7 +430,7 @@ export default function TeamSettingsPage() {
                         <p>{config.seats} seats</p>
                         <p>{formatBytes(config.storageLimitBytes)} storage</p>
                       </div>
-                      {isOwner && !hasActiveSubscription && (
+                      {isOwner && hasActiveSubscription === false && (
                         <Button
                           variant={planId === "pro" ? "primary" : "default"}
                           className="mt-4 w-full"
@@ -487,7 +487,7 @@ export default function TeamSettingsPage() {
                 <p className="mt-3 text-sm font-bold text-[#2d5a2d]">{billingNotice}</p>
               )}
 
-              {!hasActiveSubscription && (
+              {hasActiveSubscription === false && (
                 <p className="mt-3 text-sm text-[#888]">
                   An active subscription is required to create projects and upload videos. Eligible
                   teams receive a {TEAM_TRIAL_DAYS}-day trial before billing starts.
@@ -500,7 +500,7 @@ export default function TeamSettingsPage() {
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-[10px] font-bold tracking-[0.2em] text-[#888] uppercase">
                   Members
-                  <span className="ml-2 text-[#1a1a1a]">{members?.length || 0}</span>
+                  <span className="ml-2 text-[#1a1a1a]">{members?.length ?? "—"}</span>
                 </h2>
                 {isAdmin && (
                   <button
@@ -540,7 +540,7 @@ export default function TeamSettingsPage() {
           </div>
 
           {/* ── Danger zone ── */}
-          {isOwner && (
+          {isOwner && billing && (
             <div className="mt-16 flex items-center justify-between border-t-2 border-[#dc2626]/30 pt-6">
               <div>
                 <p className="text-sm font-bold text-[#1a1a1a]">Delete team</p>
@@ -567,8 +567,9 @@ export default function TeamSettingsPage() {
         </div>
       </div>
 
-      {isAdmin && (
+      {isAdmin && memberDialogOpen !== undefined && (
         <MemberInvite
+          key={team._id}
           teamId={team._id}
           open={memberDialogOpen}
           onOpenChange={setMemberDialogOpen}

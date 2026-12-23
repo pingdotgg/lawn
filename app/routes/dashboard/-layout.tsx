@@ -1,6 +1,16 @@
 import { useAuth } from "@clerk/tanstack-react-start";
 import { useConvex, useConvexAuth, useQuery } from "convex/react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 
@@ -20,8 +30,74 @@ import { videoPath, watchPath } from "@/lib/routes";
 import { useHeldWhileLoading } from "@/lib/useHeldWhileLoading";
 import { prewarmVideo } from "./-video.data";
 import { resolveDashboardAccess } from "@/lib/dashboardAccess";
-import { CommandPaletteProvider } from "@/lib/commandPalette";
-import { CommandPalette } from "./-commandPalette";
+import { CommandPaletteProvider, useCommandPalette } from "@/lib/commandPalette";
+
+type PaletteModule = typeof import("./-commandPalette");
+
+function DeferredCommandPalette(props: ComponentProps<PaletteModule["default"]>) {
+  const palette = useCommandPalette();
+  const [loaded, setLoaded] = useState<PaletteModule>();
+
+  // Keep the file input mounted after close so Upload can receive the file picker result.
+  const CommandPalette = loaded?.default;
+  if (CommandPalette) return <CommandPalette {...props} />;
+  if (!palette?.open) return null;
+  return <SearchLoader onLoad={setLoaded} setOpen={palette.setOpen} />;
+}
+
+function SearchLoader({
+  onLoad,
+  setOpen,
+}: {
+  onLoad: (module: PaletteModule) => void;
+  setOpen: (open: boolean) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const loaderRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const loader = loaderRef.current;
+    const origin = document.activeElement;
+    return () => {
+      // Restore focus before the dialog records where to return on close.
+      if (loader?.contains(document.activeElement) && origin instanceof HTMLElement) {
+        origin.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    void import("./-commandPalette").then(onLoad, () => setFailed(true));
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      setOpen(false);
+    };
+    window.addEventListener("keydown", handleEscape);
+    return () => window.removeEventListener("keydown", handleEscape);
+  }, [onLoad, setOpen]);
+
+  return (
+    <div
+      ref={loaderRef}
+      className="fixed top-16 right-4 z-50 flex gap-3 bg-[#f0f0e8] px-3 py-2 text-sm"
+    >
+      {failed ? (
+        <>
+          <p role="alert">Couldn’t load search.</p>
+          <button type="button" className="underline" onClick={() => window.location.reload()}>
+            Reload page
+          </button>
+        </>
+      ) : (
+        <p role="status">Loading search…</p>
+      )}
+      <button type="button" className="underline" onClick={() => setOpen(false)}>
+        Dismiss
+      </button>
+    </div>
+  );
+}
 
 const VIDEO_FILE_EXTENSIONS = /\.(mp4|mov|m4v|webm|avi|mkv)$/i;
 
@@ -499,7 +575,7 @@ export default function DashboardLayout() {
         >
           {dashboardContent}
           {access.kind === "dashboard" && (
-            <CommandPalette teamSlug={resolvedTeamSlug} teamRole={currentTeamRole} />
+            <DeferredCommandPalette teamSlug={resolvedTeamSlug} teamRole={currentTeamRole} />
           )}
         </DashboardUploadBoundary>
       </div>

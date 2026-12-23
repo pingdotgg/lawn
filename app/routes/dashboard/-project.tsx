@@ -60,7 +60,11 @@ import { useMoveActions } from "@/lib/dnd/useMoveActions";
 import { useDraggableCard } from "@/lib/dnd/useDraggableCard";
 import type { DragPayload } from "@/lib/dnd/payload";
 import { prefetchHlsRuntime, prefetchMuxPlaybackManifest } from "@/lib/muxPlayback";
-import { useRoutePrewarmIntent } from "@/lib/useRoutePrewarmIntent";
+import {
+  useCardPrewarmIntent,
+  usePreloadRouteCode,
+  useRoutePrewarmIntent,
+} from "@/lib/useRoutePrewarmIntent";
 import {
   VideoWorkflowStatusControl,
   type VideoWorkflowStatus,
@@ -365,17 +369,16 @@ function VideoIntentTarget({
   presenceRef,
 }: VideoIntentTargetProps) {
   const convex = useConvex();
-  const prewarmIntentHandlers = useRoutePrewarmIntent(() => {
-    prewarmVideo(convex, {
-      teamSlug,
-      projectId,
-      videoId,
-    });
-    if (muxPlaybackId) {
-      prefetchHlsRuntime();
-      prefetchMuxPlaybackManifest(muxPlaybackId);
-    }
-  });
+  const prewarmIntentHandlers = useCardPrewarmIntent(
+    videoPath(teamSlug, projectId, videoId),
+    () => prewarmVideo(convex, { teamSlug, projectId, videoId }),
+    () => {
+      if (muxPlaybackId) {
+        prefetchHlsRuntime();
+        prefetchMuxPlaybackManifest(muxPlaybackId);
+      }
+    },
+  );
   const { ref: dragRef, isDragging } = useDraggableCard<HTMLDivElement>({
     payload: dragPayload,
     disabled: dragDisabled,
@@ -401,6 +404,7 @@ function VideoIntentTarget({
     >
       <button
         type="button"
+        data-card-open
         className="pointer-events-none absolute inset-0 z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2d5a2d]"
         aria-label={dragPayload.kind === "video" ? `Open video ${dragPayload.title}` : "Open video"}
         onClick={(event) => {
@@ -554,7 +558,7 @@ export default function ProjectPage({
   const shouldCanonicalize =
     !!context && !context.isCanonical && pathname !== context.canonicalPath;
   const prewarmTeamIntentHandlers = useRoutePrewarmIntent(() =>
-    prewarmTeam(convex, { teamSlug: resolvedTeamSlug }),
+    prewarmTeam(convex, { teamSlug: resolvedTeamSlug, teamId }),
   );
 
   useEffect(() => {
@@ -577,8 +581,13 @@ export default function ProjectPage({
     context === undefined ||
     project === undefined ||
     childFolders === undefined ||
-    breadcrumb === undefined ||
     shouldCanonicalize;
+  usePreloadRouteCode(
+    "/dashboard/$teamSlug/$projectId/$videoId",
+    !isLoadingData &&
+      !!project &&
+      videos.some((video) => video.status === "ready" && !!video.muxPlaybackId),
+  );
 
   const handleFilesSelected = useCallback(
     (files: File[]) => {
@@ -762,10 +771,10 @@ export default function ProjectPage({
     [projectId, resolvedTeamSlug, showShareToast],
   );
 
-  const paletteCanCreateFolder = Boolean(project) && project?.role !== "viewer";
+  const canUpload = Boolean(project) && project?.role !== "viewer";
   const paletteCommands = useMemo<PaletteCommand[]>(
     () =>
-      paletteCanCreateFolder
+      canUpload
         ? [
             {
               id: "new-folder",
@@ -776,7 +785,7 @@ export default function ProjectPage({
             },
           ]
         : [],
-    [paletteCanCreateFolder],
+    [canUpload],
   );
   useRegisterPaletteCommands(paletteCommands);
 
@@ -789,7 +798,6 @@ export default function ProjectPage({
     );
   }
 
-  const canUpload = project?.role !== "viewer";
   const canDeleteVideo = project?.role === "owner" || project?.role === "admin";
   // Every bulk action needs at least member access; viewers get no selection UI.
   const canSelect = canUpload;
@@ -798,9 +806,9 @@ export default function ProjectPage({
   const hasChildFolders = (childFolders?.length ?? 0) > 0;
   const hasVideos = (videos?.length ?? 0) > 0;
   const showEmptyDropzone = !isLoadingData && !videosSortPending && !hasVideos && !hasChildFolders;
-  const breadcrumbSegments =
-    breadcrumb ??
-    (project ? [{ _id: activeProjectId, name: project.name }] : [{ _id: projectId, name: " " }]);
+  const breadcrumbSegments = breadcrumb ?? [
+    { _id: activeProjectId, name: project?.name ?? context?.project?.name ?? " " },
+  ];
 
   return (
     <div className="flex h-full flex-col">
@@ -872,13 +880,17 @@ export default function ProjectPage({
 
       {/* Content */}
       <div ref={presenceRootRef} className="relative flex-1 overflow-auto">
-        {videosSortPending && (
+        {(isLoadingData || videosSortPending) && (
           <div
             className="pointer-events-none sticky top-2 z-20 mr-3 ml-auto h-0 w-fit"
             role="status"
           >
             <span className="block bg-[#f0f0e8] px-2 py-1 text-xs font-bold text-[#888]">
-              Sorting videos…
+              {isLoadingData
+                ? "Loading project…"
+                : hasVideos
+                  ? "Sorting videos…"
+                  : "Loading videos…"}
             </span>
           </div>
         )}

@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button";
 import { MoreVertical, Trash2, ArrowRight, FolderInput } from "lucide-react";
 import { Id } from "@convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
-import { useRoutePrewarmIntent } from "@/lib/useRoutePrewarmIntent";
+import { projectPath } from "@/lib/routes";
+import { useCardPrewarmIntent } from "@/lib/useRoutePrewarmIntent";
 import { prewarmProject } from "../../../app/routes/dashboard/-project.data";
 import { useDraggableCard } from "@/lib/dnd/useDraggableCard";
 import { useFolderDropTarget } from "@/lib/dnd/useFolderDropTarget";
@@ -73,11 +74,8 @@ export function ProjectCard({
   dnd,
 }: ProjectCardProps) {
   const convex = useConvex();
-  const prewarmIntentHandlers = useRoutePrewarmIntent(() =>
-    prewarmProject(convex, {
-      teamSlug,
-      projectId: project._id,
-    }),
+  const prewarmIntentHandlers = useCardPrewarmIntent(projectPath(teamSlug, project._id), () =>
+    prewarmProject(convex, { teamSlug, projectId: project._id }),
   );
 
   const showMenu = Boolean(onDelete || onMove);
@@ -124,6 +122,7 @@ export function ProjectCard({
     >
       <button
         type="button"
+        data-card-open
         className="pointer-events-none absolute inset-0 z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2d5a2d]"
         aria-label={`Open project ${project.name}`}
         onClick={(event) => {

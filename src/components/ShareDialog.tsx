@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import { Id } from "../../convex/_generated/dataModel";
@@ -43,7 +43,45 @@ interface ShareDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
+export const ShareDialog = memo(function ShareDialog({
+  videoId,
+  open,
+  onOpenChange,
+}: ShareDialogProps) {
+  const activeOpenRef = useRef(open);
+  activeOpenRef.current = open;
+
+  const handleDialogOpenChange = (nextOpen: boolean) => {
+    activeOpenRef.current = nextOpen;
+    onOpenChange(nextOpen);
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
+      <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Share video</DialogTitle>
+          <DialogDescription>
+            Public videos can be viewed by anyone with the URL. Only signed-in users can comment.
+          </DialogDescription>
+        </DialogHeader>
+
+        <ShareDialogBody videoId={videoId} open={open} activeOpenRef={activeOpenRef} />
+      </DialogContent>
+    </Dialog>
+  );
+});
+
+const DEFAULT_NEW_LINK_OPTIONS = {
+  expiresInDays: undefined as number | undefined,
+  password: undefined as string | undefined,
+};
+
+function ShareDialogBody({
+  videoId,
+  open,
+  activeOpenRef,
+}: Pick<ShareDialogProps, "videoId" | "open"> & { activeOpenRef: RefObject<boolean> }) {
   const video = useQuery(api.videos.get, { videoId });
   const shareLinks = useQuery(api.shareLinks.list, { videoId });
   const createShareLink = useMutation(api.shareLinks.create);
@@ -62,17 +100,12 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
   } | null>(null);
   const [copyFailureUrl, setCopyFailureUrl] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
-  const [newLinkOptions, setNewLinkOptions] = useState({
-    expiresInDays: undefined as number | undefined,
-    password: undefined as string | undefined,
-  });
+  const [newLinkOptions, setNewLinkOptions] = useState(DEFAULT_NEW_LINK_OPTIONS);
   const copySequenceRef = useRef(0);
   const copyTimeoutRef = useRef<number | null>(null);
   const mutationContextEpochRef = useRef(createRequestEpoch());
   const activeVideoIdRef = useRef(videoId);
-  const activeOpenRef = useRef(open);
   activeVideoIdRef.current = videoId;
-  activeOpenRef.current = open;
 
   const isViewer = video?.role === "viewer";
   const canManageSharing = video != null && !isViewer;
@@ -94,7 +127,7 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
     setIsUpdatingVersionBrowsing(false);
     setDeletingLinkId(null);
     setMutationError(null);
-    setNewLinkOptions({ expiresInDays: undefined, password: undefined });
+    setNewLinkOptions(DEFAULT_NEW_LINK_OPTIONS);
   }, []);
 
   const isMutationCurrent = useCallback(
@@ -102,7 +135,7 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
       mutationContextEpochRef.current.isCurrent(contextEpoch) &&
       activeVideoIdRef.current === requestVideoId &&
       activeOpenRef.current,
-    [],
+    [activeOpenRef],
   );
 
   useEffect(() => {
@@ -120,16 +153,6 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
     };
   }, [clearCopyFeedback, open, resetMutationState, videoId]);
 
-  const handleDialogOpenChange = (nextOpen: boolean) => {
-    activeOpenRef.current = nextOpen;
-    if (!nextOpen) {
-      mutationContextEpochRef.current.invalidate();
-      clearCopyFeedback();
-      resetMutationState();
-    }
-    onOpenChange(nextOpen);
-  };
-
   const handleCreateLink = async () => {
     if (!canManageSharing) return;
     const contextEpoch = mutationContextEpochRef.current.current();
@@ -144,10 +167,7 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
         password: newLinkOptions.password,
       });
       if (!isMutationCurrent(contextEpoch, requestVideoId)) return;
-      setNewLinkOptions({
-        expiresInDays: undefined,
-        password: undefined,
-      });
+      setNewLinkOptions(DEFAULT_NEW_LINK_OPTIONS);
     } catch {
       if (!isMutationCurrent(contextEpoch, requestVideoId)) return;
       setMutationError("Could not create the restricted link. Please try again.");
@@ -217,7 +237,11 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
     const copied = await copyTextToClipboard(
       withTitle ? formatLinkWithTitle(video?.title, url) : url,
     );
-    if (requestId !== copySequenceRef.current || activeVideoIdRef.current !== videoId || !open) {
+    if (
+      requestId !== copySequenceRef.current ||
+      activeVideoIdRef.current !== videoId ||
+      !activeOpenRef.current
+    ) {
       return;
     }
     if (!copied) {
@@ -272,16 +296,9 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
 
   const publicWatchPath = video?.publicId ? watchPath(video.publicId) : null;
 
-  return (
-    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-      <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Share video</DialogTitle>
-          <DialogDescription>
-            Public videos can be viewed by anyone with the URL. Only signed-in users can comment.
-          </DialogDescription>
-        </DialogHeader>
-
+  if (video) {
+    return (
+      <>
         {isViewer ? (
           <p className="border-2 border-[#1a1a1a] bg-[#e8e8e0] px-3 py-2 text-sm text-[#1a1a1a]">
             View-only access: you can copy or open links, but only team members can change sharing
@@ -579,7 +596,13 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
             </div>
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+      </>
+    );
+  }
+
+  return (
+    <p role="status" className="text-sm text-[#888]">
+      {video === undefined ? "Loading sharing settings..." : "Video unavailable."}
+    </p>
   );
 }

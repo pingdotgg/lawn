@@ -1,23 +1,29 @@
 import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
+import { Check } from "lucide-react";
 import { MarketingFooter } from "@/components/MarketingFooter";
 
-function HomeNavActions({ scrolled }: { scrolled: boolean }) {
-  const startClassName = `inline-flex min-w-[76px] justify-center px-4 py-2 border-2 transition-colors ${scrolled ? "border-[#1a1a1a] hover:bg-[#1a1a1a] hover:text-[#f0f0e8]" : "border-[#f0f0e8] hover:bg-[#f0f0e8] hover:text-[#1a1a1a]"}`;
+const navLinkClassName =
+  "underline-offset-4 hover:underline max-sm:flex max-sm:min-h-11 max-sm:min-w-11 max-sm:items-center max-sm:justify-center";
 
-  return (
-    <Link to="/sign-in" className={startClassName}>
-      Log in
-    </Link>
-  );
-}
+const navScrollThreshold = 50;
+
+// Direct visits get static HTML. Client-side transitions use the effect below.
+const staticNavScript = `
+  (() => {
+    const nav = document.currentScript.parentElement;
+    const update = () => nav.toggleAttribute("data-scrolled", window.scrollY > ${navScrollThreshold});
+    update();
+    window.addEventListener("scroll", update, { passive: true });
+  })();
+`;
 
 export default function Homepage() {
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
     const handleScroll = () => {
-      setScrolled(window.scrollY > 50);
+      setScrolled(window.scrollY > navScrollThreshold);
     };
     handleScroll();
     window.addEventListener("scroll", handleScroll, { passive: true });
@@ -52,32 +58,36 @@ export default function Homepage() {
     >
       {/* Minimal nav */}
       <nav
-        className={`fixed top-0 z-50 flex w-full items-center justify-between px-6 py-4 transition-all duration-200 ${scrolled ? "border-b-2 border-[#1a1a1a] bg-[#f0f0e8] text-[#1a1a1a]" : "bg-transparent text-[#f0f0e8] drop-shadow-md"}`}
+        data-scrolled={scrolled || undefined}
+        className="group fixed top-0 z-50 flex w-full items-center justify-between px-3 py-2.5 transition-all duration-200 not-data-scrolled:text-background not-data-scrolled:drop-shadow-md data-scrolled:border-b-2 data-scrolled:border-foreground! data-scrolled:bg-background data-scrolled:text-foreground sm:px-6 sm:py-4"
       >
         <div className="flex items-center gap-4">
-          <span
-            className={`text-xl font-black tracking-tighter transition-opacity duration-200 ${scrolled ? "opacity-100" : "opacity-0"}`}
-          >
+          <span className="text-xl font-black tracking-tighter opacity-0 transition-opacity duration-200 group-data-scrolled:opacity-100">
             lawn.
           </span>
         </div>
-        <div className="flex items-center gap-6 text-sm font-bold tracking-wide uppercase">
-          <a href="#pricing" className="underline-offset-4 hover:underline">
+        <div className="flex items-center gap-3 text-xs font-bold tracking-wide uppercase max-sm:whitespace-nowrap sm:gap-6 sm:text-sm">
+          <a href="#pricing" className={navLinkClassName}>
             Pricing
           </a>
-          <Link
-            to="/compare/frameio"
-            className={`hidden underline-offset-4 hover:underline sm:block`}
-          >
+          <Link to="/compare/frameio" className={navLinkClassName}>
             Compare
           </Link>
-          <HomeNavActions scrolled={scrolled} />
+          <Link
+            to="/sign-in"
+            className="inline-flex min-w-[76px] justify-center border-2 px-4 py-2 transition-colors group-not-data-scrolled:border-background! group-data-scrolled:border-foreground! group-not-data-scrolled:hover:bg-background group-not-data-scrolled:hover:text-foreground group-data-scrolled:hover:bg-foreground group-data-scrolled:hover:text-background max-sm:min-h-11 max-sm:items-center"
+          >
+            Log in
+          </Link>
         </div>
+        {import.meta.env.PROD && import.meta.env.SSR && (
+          <script dangerouslySetInnerHTML={{ __html: staticNavScript }} />
+        )}
       </nav>
 
       {/* Hero */}
       <section
-        className="relative flex min-h-[85vh] flex-col justify-end overflow-x-clip border-b-2 border-[#1a1a1a] bg-cover bg-center bg-no-repeat px-6 pt-32 pb-32 text-[#f0f0e8] md:pb-24"
+        className="relative flex min-h-[85vh] flex-col justify-end overflow-x-clip border-b-2 border-[#1a1a1a] bg-cover bg-center bg-no-repeat px-6 pt-24 pb-16 text-[#f0f0e8] sm:py-32 md:pb-24"
         style={{ backgroundImage: `url('/grassy-bg.avif')` }}
       >
         {/* Lighter tint since text is now in highly contrasting blocks or heavily shadowed */}
@@ -94,7 +104,7 @@ export default function Homepage() {
             lawn
           </h1>
 
-          <div className="mt-20 flex flex-col gap-12 md:mt-24 lg:flex-row lg:items-end lg:justify-between">
+          <div className="mt-10 flex flex-col gap-6 sm:mt-20 sm:gap-12 md:mt-24 lg:flex-row lg:items-end lg:justify-between">
             {/* Highly Creative Contrast Subheadline Blocks (Stickers) */}
             <div className="flex max-w-full flex-col items-start gap-4 md:gap-6">
               <div className="max-w-full origin-bottom-left -rotate-2 border-2 border-[#1a1a1a] bg-[#f0f0e8] px-5 py-3 text-[#1a1a1a] shadow-[6px_6px_0px_0px_var(--shadow-color)] md:px-8 md:py-4 md:shadow-[8px_8px_0px_0px_var(--shadow-color)]">
@@ -109,7 +119,7 @@ export default function Homepage() {
               </div>
             </div>
 
-            <div className="mt-4 flex flex-col gap-6 pb-2 sm:flex-row lg:mt-0 lg:justify-end">
+            <div className="flex flex-col gap-4 pb-2 sm:mt-4 sm:flex-row sm:gap-6 lg:mt-0 lg:justify-end">
               <div className="self-start border-2 border-[#1a1a1a] bg-[#f0f0e8] px-6 py-4 text-[#1a1a1a] shadow-[6px_6px_0px_0px_var(--shadow-color)] sm:self-auto md:px-8 md:py-5 md:shadow-[8px_8px_0px_0px_var(--shadow-color)]">
                 <span className="block text-3xl leading-none font-black md:text-4xl">$5/mo</span>
                 <span className="mt-1 block text-xs font-bold tracking-wider text-[#888] uppercase md:mt-2 md:text-sm">
@@ -118,7 +128,7 @@ export default function Homepage() {
               </div>
               <Link
                 to="/sign-up"
-                className="flex items-center justify-center self-start border-2 border-[#1a1a1a] bg-[#1a1a1a] px-6 py-4 text-lg font-black text-[#f0f0e8] shadow-[6px_6px_0px_0px_var(--shadow-color)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:bg-[#2d5a2d] hover:shadow-[4px_4px_0px_0px_var(--shadow-color)] sm:self-auto md:px-8 md:py-5 md:text-xl md:shadow-[8px_8px_0px_0px_var(--shadow-color)] md:hover:shadow-[6px_6px_0px_0px_var(--shadow-color)]"
+                className="flex items-center justify-center border-2 border-[#1a1a1a] bg-[#1a1a1a] px-6 py-4 text-lg font-black text-[#f0f0e8] shadow-[6px_6px_0px_0px_var(--shadow-color)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:bg-[#2d5a2d] hover:shadow-[4px_4px_0px_0px_var(--shadow-color)] md:px-8 md:py-5 md:text-xl md:shadow-[8px_8px_0px_0px_var(--shadow-color)] md:hover:shadow-[6px_6px_0px_0px_var(--shadow-color)]"
               >
                 START FREE TRIAL →
               </Link>
@@ -232,7 +242,9 @@ export default function Homepage() {
                   <div className="mb-2 text-sm font-bold tracking-widest text-[#888]">
                     THE OTHER GUYS
                   </div>
-                  <div className="mb-8 text-5xl font-black tracking-tighter">Frame.io</div>
+                  <div className="mb-8 text-4xl font-black tracking-tighter sm:text-5xl">
+                    Frame.io
+                  </div>
 
                   <div className="mb-8">
                     <div className="text-3xl font-black">$19</div>
@@ -279,19 +291,19 @@ export default function Homepage() {
 
                   <ul className="space-y-4 text-lg font-medium">
                     <li className="flex items-start gap-3">
-                      <span className="font-black text-[#7cb87c]">✓</span>
+                      <Check aria-hidden="true" className="h-7 w-4.5 shrink-0 text-[#7cb87c]" />
                       Stupidly fast
                     </li>
                     <li className="flex items-start gap-3">
-                      <span className="font-black text-[#7cb87c]">✓</span>
+                      <Check aria-hidden="true" className="h-7 w-4.5 shrink-0 text-[#7cb87c]" />
                       Invite the whole team
                     </li>
                     <li className="flex items-start gap-3">
-                      <span className="font-black text-[#7cb87c]">✓</span>
+                      <Check aria-hidden="true" className="h-7 w-4.5 shrink-0 text-[#7cb87c]" />
                       Just what you need
                     </li>
                     <li className="flex items-start gap-3">
-                      <span className="font-black text-[#7cb87c]">✓</span>
+                      <Check aria-hidden="true" className="h-7 w-4.5 shrink-0 text-[#7cb87c]" />
                       Fully open source
                     </li>
                   </ul>
@@ -352,16 +364,20 @@ export default function Homepage() {
 
               <ul className="mb-8 flex-grow space-y-4 text-lg font-bold">
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> Unlimited seats
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  Unlimited seats
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> Unlimited projects
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  Unlimited projects
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> Unlimited clients
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  Unlimited clients
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> 100GB Storage
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#2d5a2d]" />
+                  100GB Storage
                 </li>
               </ul>
 
@@ -392,16 +408,20 @@ export default function Homepage() {
 
               <ul className="mb-8 flex-grow space-y-4 text-lg font-bold">
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> Unlimited seats
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  Unlimited seats
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> Unlimited projects
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  Unlimited projects
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> Unlimited clients
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  Unlimited clients
                 </li>
                 <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> 1TB Storage (Whoa)
+                  <Check aria-hidden="true" className="h-8 w-6 shrink-0 text-[#7cb87c]" />
+                  1TB Storage (Whoa)
                 </li>
               </ul>
 
@@ -429,7 +449,7 @@ export default function Homepage() {
           </p>
           <Link
             to="/sign-up"
-            className="border-2 border-[#1a1a1a] bg-[#1a1a1a] px-12 py-6 text-2xl font-black tracking-wider text-[#f0f0e8] uppercase shadow-[12px_12px_0px_0px_var(--shadow-accent)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:border-[#2d5a2d] hover:bg-[#2d5a2d] hover:shadow-[8px_8px_0px_0px_var(--shadow-accent)]"
+            className="w-full border-2 border-[#1a1a1a] bg-[#1a1a1a] px-6 py-4 text-lg font-black tracking-wider text-[#f0f0e8] uppercase shadow-[12px_12px_0px_0px_var(--shadow-accent)] transition-colors hover:translate-x-[2px] hover:translate-y-[2px] hover:border-[#2d5a2d] hover:bg-[#2d5a2d] hover:shadow-[8px_8px_0px_0px_var(--shadow-accent)] sm:w-auto sm:px-12 sm:py-6 sm:text-2xl"
           >
             CREATE YOUR TEAM
           </Link>

@@ -28,6 +28,7 @@ import type { DragPayload } from "@/lib/dnd/payload";
 import { DashboardSortControl } from "@/components/DashboardSortControl";
 import { sortDashboardItems } from "@/lib/dashboardSort";
 import { useDashboardSort } from "@/lib/useDashboardSort";
+import { usePreloadRouteCode } from "@/lib/useRoutePrewarmIntent";
 import { useRegisterPaletteCommands, type PaletteCommand } from "@/lib/commandPalette";
 
 export default function TeamPage() {
@@ -59,20 +60,23 @@ export default function TeamPage() {
 
   // Empty background of the team grid = move a folder to the top level.
   const teamId = team?._id;
-  const canCreateProjectRef = team?.role !== "viewer";
+  const canMoveProject = !isHeld && !!team && team.role !== "viewer";
+  const canCreateProject = canMoveProject && billing?.hasActiveSubscription === true;
+  const canManageMembers = !isHeld && (team?.role === "owner" || team?.role === "admin");
   const {
     ref: gridDropRef,
     isDraggedOver: gridDraggedOver,
     canDropHere: gridCanDrop,
   } = useFolderDropTarget<HTMLDivElement>({
-    disabled: !teamId || !canCreateProjectRef,
+    disabled: !canMoveProject,
     targetProjectId: undefined, // top level
     teamId: teamId as Id<"teams">,
     onMove: (payload) => handleDropMove(payload, undefined),
   });
 
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
-  const [memberDialogOpen, setMemberDialogOpen] = useState(false);
+  // Mount on first open, then keep the generated invite link across dismissals.
+  const [memberDialogOpen, setMemberDialogOpen] = useState<boolean>();
   const [newProjectName, setNewProjectName] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [moveTarget, setMoveTarget] = useState<{
@@ -89,15 +93,15 @@ export default function TeamPage() {
     }
   }, [shouldCanonicalize, context, navigate]);
 
-  const isLoadingData =
-    context === undefined || billing === undefined || projects === undefined || shouldCanonicalize;
+  const isLoadingData = context === undefined || projects === undefined || shouldCanonicalize;
+  usePreloadRouteCode(
+    "/dashboard/$teamSlug/$projectId/",
+    !isLoadingData && !isHeld && !!team && !!sortedProjects[0]?._id,
+  );
 
-  const paletteCanCreateFolder =
-    team?.role !== undefined && team.role !== "viewer" && Boolean(billing?.hasActiveSubscription);
-  const paletteCanInvite = team?.role === "owner" || team?.role === "admin";
   const paletteCommands = useMemo<PaletteCommand[]>(
     () => [
-      ...(paletteCanCreateFolder
+      ...(canCreateProject
         ? [
             {
               id: "new-folder",
@@ -108,7 +112,7 @@ export default function TeamPage() {
             },
           ]
         : []),
-      ...(paletteCanInvite
+      ...(canManageMembers
         ? [
             {
               id: "invite-member",
@@ -120,7 +124,7 @@ export default function TeamPage() {
           ]
         : []),
     ],
-    [paletteCanCreateFolder, paletteCanInvite],
+    [canCreateProject, canManageMembers],
   );
   useRegisterPaletteCommands(paletteCommands);
 
@@ -135,7 +139,7 @@ export default function TeamPage() {
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newProjectName.trim() || !team) return;
+    if (!newProjectName.trim() || !team || !canCreateProject) return;
 
     setIsLoading(true);
     try {
@@ -167,16 +171,14 @@ export default function TeamPage() {
     }
   };
 
-  const canManageMembers = team?.role === "owner" || team?.role === "admin";
-  const hasActiveSubscription = billing?.hasActiveSubscription ?? false;
-  const canCreateProject = team?.role !== "viewer" && hasActiveSubscription;
-  const canAccessBilling = team?.role === "owner";
+  const unpaid = canMoveProject && billing?.hasActiveSubscription === false;
+  const needsBilling = unpaid && team.role === "owner";
   const billingPath = team ? teamSettingsPath(team.slug) : null;
 
   return (
     <div className="flex h-full flex-col">
       {/* Header */}
-      <DashboardHeader paths={[{ label: team?.slug ?? "team" }]}>
+      <DashboardHeader paths={[{ label: team?.slug ?? teamSlug }]}>
         <DashboardSortControl value={sort} onChange={setSort} />
         {canCreateProject && (
           <Button variant="flat" onClick={() => setCreateDialogOpen(true)}>
@@ -188,7 +190,7 @@ export default function TeamPage() {
 
       {/* Content */}
       <div className="flex-1 overflow-auto p-6">
-        {!isLoadingData && !hasActiveSubscription && canAccessBilling && (
+        {!isLoadingData && projects.length > 0 && needsBilling && (
           <Card className="mb-6 border-[#1a1a1a]">
             <CardHeader>
               <CardTitle>Set up billing to create projects</CardTitle>
@@ -210,7 +212,11 @@ export default function TeamPage() {
             </CardContent>
           </Card>
         )}
-        {!isLoadingData && projects.length === 0 ? (
+        {isLoadingData ? (
+          <p role="status" className="text-sm text-[#888]">
+            Loading projects…
+          </p>
+        ) : projects.length === 0 ? (
           <div className="animate-in fade-in flex h-full items-center justify-center duration-300">
             <Card className="max-w-sm text-center">
               <CardHeader>
@@ -218,11 +224,24 @@ export default function TeamPage() {
                   <Folder className="h-6 w-6 text-[#888]" />
                 </div>
                 <CardTitle className="text-lg">No projects yet</CardTitle>
-                <CardDescription>
-                  {hasActiveSubscription
-                    ? "Create your first project to start uploading videos."
-                    : "Activate billing first, then create your first project."}
-                </CardDescription>
+                {canMoveProject && billing === undefined && (
+                  <CardDescription role="status">Checking subscription…</CardDescription>
+                )}
+                {canCreateProject && (
+                  <CardDescription>
+                    Create your first project to start uploading videos.
+                  </CardDescription>
+                )}
+                {needsBilling && (
+                  <CardDescription>
+                    Activate billing first, then create your first project.
+                  </CardDescription>
+                )}
+                {unpaid && team.role !== "owner" && (
+                  <CardDescription>
+                    Ask the team owner to set up billing before you create a project.
+                  </CardDescription>
+                )}
               </CardHeader>
               {canCreateProject && (
                 <CardContent>
@@ -232,7 +251,7 @@ export default function TeamPage() {
                   </Button>
                 </CardContent>
               )}
-              {!canCreateProject && canAccessBilling && (
+              {needsBilling && (
                 <CardContent>
                   <Button
                     variant="primary"
@@ -252,8 +271,7 @@ export default function TeamPage() {
           <div
             ref={gridDropRef}
             className={cn(
-              "grid grid-cols-1 gap-4 transition-opacity duration-300 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
-              isLoadingData ? "opacity-0" : "opacity-100",
+              "grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
               gridDraggedOver &&
                 gridCanDrop &&
                 "outline-2 outline-offset-4 outline-[#2d5a2d] outline-dashed",
@@ -266,7 +284,7 @@ export default function TeamPage() {
                 project={project}
                 onOpen={() => navigate({ to: projectPath(team.slug, project._id) })}
                 onDelete={canCreateProject ? handleDeleteProject : undefined}
-                onMove={canCreateProject ? (p) => setMoveTarget(p) : undefined}
+                onMove={canMoveProject ? (p) => setMoveTarget(p) : undefined}
                 dnd={
                   teamId
                     ? {
@@ -276,7 +294,7 @@ export default function TeamPage() {
                         // renders root folders, so a folder's own descendants are
                         // never visible here as drop targets. `projects.move`
                         // still enforces the cycle guard server-side.
-                        disabled: !canCreateProject,
+                        disabled: !canMoveProject,
                         onDropMove: handleDropMove,
                       }
                     : undefined
@@ -320,7 +338,10 @@ export default function TeamPage() {
               <Button type="button" variant="outline" onClick={() => setCreateDialogOpen(false)}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={!newProjectName.trim() || isLoading}>
+              <Button
+                type="submit"
+                disabled={!canCreateProject || !newProjectName.trim() || isLoading}
+              >
                 {isLoading ? "Creating..." : "Create"}
               </Button>
             </DialogFooter>
@@ -328,8 +349,9 @@ export default function TeamPage() {
         </DialogContent>
       </Dialog>
 
-      {canManageMembers && team && (
+      {canManageMembers && team && memberDialogOpen !== undefined && (
         <MemberInvite
+          key={team._id}
           teamId={team._id}
           open={memberDialogOpen}
           onOpenChange={setMemberDialogOpen}

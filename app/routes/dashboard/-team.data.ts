@@ -1,5 +1,6 @@
 import { useQuery, type ConvexReactClient } from "convex/react";
 import { api } from "@convex/_generated/api";
+import type { Id } from "@convex/_generated/dataModel";
 import { useMemo } from "react";
 import { makeRouteQuerySpec, prewarmSpecs } from "@/lib/convexRouteData";
 import { useHeldWhileLoading } from "@/lib/useHeldWhileLoading";
@@ -18,15 +19,18 @@ export function useTeamData(params: { teamSlug: string }) {
   });
   const teamId = context?.team?._id;
   const projects = useQuery(api.projects.list, teamId ? { teamId } : "skip");
-  const billing = useQuery(api.billing.getTeamBilling, teamId ? { teamId } : "skip");
+  const billing = useQuery(
+    api.billing.getTeamBilling,
+    teamId && context.team.role !== "viewer" ? { teamId } : "skip",
+  );
 
   // Switch teams as one unit, holding the previous team briefly so fast switches don't flash.
   const loaded = useMemo(
     () =>
-      context === undefined || (teamId && (projects === undefined || billing === undefined))
+      context === undefined || (teamId && projects === undefined)
         ? undefined
-        : { context, projects, billing },
-    [context, teamId, projects, billing],
+        : { context, projects },
+    [context, teamId, projects],
   );
   const { value: held, isHeld } = useHeldWhileLoading(loaded);
 
@@ -34,26 +38,20 @@ export function useTeamData(params: { teamSlug: string }) {
     context: held?.context,
     team: held?.context?.team,
     projects: held?.projects,
-    billing: held?.billing,
+    billing: isHeld ? undefined : billing,
     isHeld,
   };
 }
 
-export async function prewarmTeam(convex: ConvexReactClient, params: { teamSlug: string }) {
+export function prewarmTeam(
+  convex: ConvexReactClient,
+  params: { teamSlug: string; teamId?: Id<"teams"> },
+) {
   prewarmSpecs(convex, getTeamEssentialSpecs(params));
 
-  try {
-    const context = await convex.query(api.workspace.resolveContext, {
-      teamSlug: params.teamSlug,
-    });
-
-    if (!context?.team?._id) return;
-
-    prewarmSpecs(convex, [
-      makeRouteQuerySpec(api.projects.list, { teamId: context.team._id }),
-      makeRouteQuerySpec(api.billing.getTeamBilling, { teamId: context.team._id }),
-    ]);
-  } catch (error) {
-    console.warn("Team dependent prewarm failed", error);
+  // The team list and breadcrumb already have the authorized ID. Billing also
+  // computes storage across every video, so leave that to the mounted page.
+  if (params.teamId) {
+    prewarmSpecs(convex, [makeRouteQuerySpec(api.projects.list, { teamId: params.teamId })]);
   }
 }

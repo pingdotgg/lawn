@@ -116,7 +116,13 @@ function Item({ item, words }: { item: PaletteItem; words: string[] }) {
   );
 }
 
-export function CommandPalette({ teamSlug, teamRole }: { teamSlug?: string; teamRole?: TeamRole }) {
+export default function CommandPalette({
+  teamSlug,
+  teamRole,
+}: {
+  teamSlug?: string;
+  teamRole?: TeamRole;
+}) {
   const palette = useCommandPalette();
   const open = palette?.open ?? false;
   const convex = useConvex();

@@ -5,7 +5,7 @@ export const Route = createFileRoute("/mono")({
   component: HomepageMono,
 });
 
-export default function HomepageMono() {
+function HomepageMono() {
   const [scrolled, setScrolled] = useState(false);
 
   useEffect(() => {
@@ -200,7 +200,7 @@ export default function HomepageMono() {
           <p className="mt-4 mb-8 text-xl text-[#888]">Basic is $5/month. Pro is $25/month.</p>
           <Link
             to="/sign-up"
-            className="inline-block bg-[#2d5a2d] px-12 py-5 text-xl font-black text-[#f0f0e8] transition-colors hover:bg-[#3a6a3a]"
+            className="inline-block bg-[#2d5a2d] px-6 py-5 text-xl font-black text-[#f0f0e8] transition-colors hover:bg-[#3a6a3a] sm:px-12"
           >
             Start with Basic
           </Link>
