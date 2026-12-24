@@ -1,9 +1,6 @@
-/// <reference types="vite/client" />
-
-import { convexTest } from "convex-test";
 import { beforeEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
-import schema from "./schema";
+import { createTest, OWNER, seedVideo } from "./test.setup";
 
 const FILE_SIZE = 1_000;
 const send = vi.fn();
@@ -26,8 +23,6 @@ vi.mock("@aws-sdk/s3-request-presigner", () => ({
   getSignedUrl: async () => "https://storage.example/file",
 }));
 
-const modules = import.meta.glob("./**/*.ts");
-const identity = { subject: "owner", email: "owner@example.com", name: "Owner" };
 const deletedKeys = () =>
   send.mock.calls
     .map(([command]) => command)
@@ -47,38 +42,14 @@ beforeEach(() => {
 });
 
 async function seedUpload(status: "uploading" | "processing" | "ready" = "uploading") {
-  const t = convexTest(schema, modules);
-  const videoId = await t.run(async (ctx) => {
-    const teamId = await ctx.db.insert("teams", {
-      name: "Garden",
-      slug: "garden",
-      ownerClerkId: "owner",
-      plan: "basic",
-      billingStatus: "active",
-    });
-    await ctx.db.insert("teamMembers", {
-      teamId,
-      userClerkId: "owner",
-      userEmail: "owner@example.com",
-      userName: "Owner",
-      role: "owner",
-    });
-    const projectId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
-    return await ctx.db.insert("videos", {
-      projectId,
-      uploadedByClerkId: "owner",
-      uploaderName: "Owner",
-      title: "Cut",
-      visibility: "public",
-      publicId: "public",
-      status,
-      workflowStatus: "review",
-      s3Key: "videos/cut.mp4",
-      fileSize: FILE_SIZE,
-      contentType: "video/mp4",
-    });
+  const t = createTest();
+  const { videoId } = await seedVideo(t, {
+    status,
+    s3Key: "videos/cut.mp4",
+    fileSize: FILE_SIZE,
+    contentType: "video/mp4",
   });
-  return { t: t.withIdentity(identity), videoId, read: () => t.run((ctx) => ctx.db.get(videoId)) };
+  return { t: t.withIdentity(OWNER), videoId, read: () => t.run((ctx) => ctx.db.get(videoId)) };
 }
 
 test("a file survives a Mux failure and can be processed again", async () => {
