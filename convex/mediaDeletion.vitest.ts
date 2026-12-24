@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { beforeEach, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
 import { createTest, OWNER, seedVideo as seed } from "./test.setup";
 
 const send = vi.fn();
@@ -15,13 +15,8 @@ vi.mock("./mux", async (original) => ({
 }));
 
 beforeEach(() => {
-  vi.useFakeTimers();
   send.mockReset().mockResolvedValue({});
   deleteMuxAsset.mockReset().mockResolvedValue(undefined);
-});
-afterEach(() => {
-  vi.useRealTimers();
-  vi.restoreAllMocks();
 });
 
 async function seedVideo() {
@@ -29,7 +24,8 @@ async function seedVideo() {
   const ids = await seed(t, { s3Key: "videos/cut.mp4", muxAssetId: "asset" });
   return {
     t: t.withIdentity(OWNER),
-    finish: () => t.finishAllScheduledFunctions(vi.runAllTimers),
+    sweep: () => t.action(internal.videoActions.sweepMediaDeletions, {}),
+    queued: () => t.run((ctx) => ctx.db.query("mediaDeletions").collect()),
     ...ids,
   };
 }
@@ -37,26 +33,34 @@ async function seedVideo() {
 const deletedKeys = () => send.mock.calls.map(([command]) => command.input.Key);
 
 test("deleting a video deletes its file and its Mux asset", async () => {
-  const { t, finish, videoId } = await seedVideo();
+  const { t, sweep, queued, videoId } = await seedVideo();
   await t.mutation(api.videos.remove, { videoId });
-  await finish();
+  await sweep();
   expect(deletedKeys()).toEqual(["videos/cut.mp4"]);
   expect(deleteMuxAsset.mock.calls).toEqual([["asset"]]);
+  expect(await queued()).toEqual([]);
 });
 
 test("deleting a folder deletes the media of the videos inside", async () => {
-  const { t, finish, projectId } = await seedVideo();
+  vi.useFakeTimers();
+  const { t, sweep, projectId } = await seedVideo();
   await t.mutation(api.projects.remove, { projectId });
-  await finish();
+  await t.finishAllScheduledFunctions(vi.runAllTimers);
+  vi.useRealTimers();
+  await sweep();
   expect(deletedKeys()).toEqual(["videos/cut.mp4"]);
   expect(deleteMuxAsset.mock.calls).toEqual([["asset"]]);
 });
 
-test("a failed media deletion is retried", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => {});
+test("media that fails to delete stays queued until it succeeds", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
   deleteMuxAsset.mockRejectedValueOnce(new Error("Mux is down"));
-  const { t, finish, videoId } = await seedVideo();
+  const { t, sweep, queued, videoId } = await seedVideo();
   await t.mutation(api.videos.remove, { videoId });
-  await finish();
-  expect(deleteMuxAsset).toHaveBeenCalledTimes(2);
+
+  await sweep();
+  expect(await queued()).toMatchObject([{ s3Key: "videos/cut.mp4", muxAssetId: "asset" }]);
+  await sweep();
+  expect(await queued()).toEqual([]);
+  log.mockRestore();
 });

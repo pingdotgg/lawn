@@ -129,6 +129,13 @@ export default defineSchema({
     .index("by_status_and_upload_updated_at", ["status", "uploadUpdatedAt"])
     .index("by_status_and_mux_last_polled_at", ["status", "muxLastPolledAt"]),
 
+  // Files and Mux assets of deleted videos, waiting for videoActions.sweepMediaDeletions.
+  mediaDeletions: defineTable({
+    s3Key: v.optional(v.string()),
+    s3MultipartUploadId: v.optional(v.string()),
+    muxAssetId: v.optional(v.string()),
+  }),
+
   comments: defineTable({
     videoId: v.id("videos"),
     userClerkId: v.string(),

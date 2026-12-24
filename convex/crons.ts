@@ -22,6 +22,12 @@ crons.interval(
 );
 
 crons.interval(
+  "delete media of deleted videos",
+  { minutes: 1 },
+  internal.videoActions.sweepMediaDeletions,
+);
+
+crons.interval(
   "sweep expired share access grants",
   { hours: 1 },
   internal.shareAccess.sweepExpiredShareAccessGrants,

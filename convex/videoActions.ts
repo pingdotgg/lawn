@@ -43,6 +43,7 @@ import {
 } from "./uploadLimits";
 const ALLOWED_UPLOAD_CONTENT_TYPES = new Set<string>(UPLOAD_CONTENT_TYPES);
 const MUX_STATUS_SWEEP_BATCH_SIZE = 10;
+const MEDIA_DELETION_CONCURRENCY = 5;
 
 function getExtensionFromKey(key: string, fallback = "mp4") {
   const ext = key.split(".").pop();
@@ -782,37 +783,34 @@ export const markUploadFailed = action({
   },
 });
 
-const MAX_MEDIA_DELETE_ATTEMPTS = 8;
+async function deleteStoredMedia(media: Doc<"mediaDeletions">) {
+  const { s3Key, s3MultipartUploadId, muxAssetId } = media;
+  // Every step treats "already gone" as success, so a retry can repeat all of them.
+  // Mux goes first because its stream is public.
+  if (muxAssetId) await deleteMuxAsset(muxAssetId);
+  if (s3Key && s3MultipartUploadId) {
+    await abortMultipartUploadSession({ key: s3Key, uploadId: s3MultipartUploadId });
+  }
+  if (s3Key) await deleteUploadedObject(s3Key);
+}
 
-// Scheduled by the trigger in convex/functions.ts when a video row is deleted. By then these
-// ids are stored nowhere else, so keep retrying: 1 minute, doubling, for about 2 hours.
-export const deleteStoredMedia = internalAction({
-  args: {
-    s3Key: v.optional(v.string()),
-    s3MultipartUploadId: v.optional(v.string()),
-    muxAssetId: v.optional(v.string()),
-    attempt: v.optional(v.number()),
-  },
+export const sweepMediaDeletions = internalAction({
+  args: {},
   returns: v.null(),
-  handler: async (ctx, { attempt = 1, ...media }) => {
-    const { s3Key, s3MultipartUploadId, muxAssetId } = media;
-    // Every step treats "already gone" as success, so a retry can repeat all of them.
-    const results = await Promise.allSettled([
-      s3Key && s3MultipartUploadId
-        ? abortMultipartUploadSession({ key: s3Key, uploadId: s3MultipartUploadId })
-        : undefined,
-      s3Key ? deleteUploadedObject(s3Key) : undefined,
-      muxAssetId ? deleteMuxAsset(muxAssetId) : undefined,
-    ]);
-    const errors = results.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
-    if (errors.length === 0) return null;
-
-    console.error("Failed to delete stored media", { ...media, attempt }, ...errors);
-    if (attempt < MAX_MEDIA_DELETE_ATTEMPTS) {
-      await ctx.scheduler.runAfter(
-        60_000 * 2 ** (attempt - 1),
-        internal.videoActions.deleteStoredMedia,
-        { ...media, attempt: attempt + 1 },
+  handler: async (ctx) => {
+    const queued = await ctx.runQuery(internal.videos.listMediaDeletions, {});
+    for (let start = 0; start < queued.length; start += MEDIA_DELETION_CONCURRENCY) {
+      await Promise.all(
+        queued.slice(start, start + MEDIA_DELETION_CONCURRENCY).map(async (media) => {
+          let deleted = true;
+          try {
+            await deleteStoredMedia(media);
+          } catch (error) {
+            deleted = false;
+            console.error("Failed to delete stored media, will retry", media, error);
+          }
+          await ctx.runMutation(internal.videos.finishMediaDeletion, { id: media._id, deleted });
+        }),
       );
     }
     return null;
