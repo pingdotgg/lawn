@@ -1,5 +1,3 @@
-"use client";
-
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
@@ -42,23 +40,18 @@ export function useVideoPresence(input: {
   const heartbeat = useMutation(api.videoPresence.heartbeat);
   const disconnect = useMutation(api.videoPresence.disconnect);
 
-  const [clientId, setClientId] = useState<string | null>(null);
   const [roomToken, setRoomToken] = useState<string | null>(null);
   const sessionTokenRef = useRef<string | null>(null);
 
   const { videoId, enabled = true, shareToken, intervalMs = DEFAULT_HEARTBEAT_INTERVAL_MS } = input;
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-    setClientId(getOrCreateClientId());
-  }, []);
-
-  useEffect(() => {
-    if (!enabled || !videoId || !clientId) {
+    if (!enabled || !videoId) {
       setRoomToken(null);
       return;
     }
 
+    const clientId = getOrCreateClientId();
     let active = true;
     const sessionId = crypto.randomUUID();
 
@@ -112,7 +105,7 @@ export function useVideoPresence(input: {
         });
       }
     };
-  }, [clientId, convex.url, disconnect, enabled, heartbeat, intervalMs, shareToken, videoId]);
+  }, [convex.url, disconnect, enabled, heartbeat, intervalMs, shareToken, videoId]);
 
   const state = useQuery(api.videoPresence.list, roomToken ? { roomToken } : "skip");
 

@@ -3,7 +3,8 @@ import { api } from "@convex/_generated/api";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
 import { useUser } from "@clerk/tanstack-react-start";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardContent } from "@/components/ui/card";
+import { StatusCard } from "@/components/StatusCard";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AlertCircle, Users, Mail, Check } from "lucide-react";
@@ -47,136 +48,124 @@ export default function InvitePage() {
 
   if (invite === null) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f0f0e8] p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border-2 border-[#dc2626] bg-[#dc2626]/10">
-              <AlertCircle className="h-6 w-6 text-[#dc2626]" />
-            </div>
-            <CardTitle>Invalid or expired invite</CardTitle>
-            <CardDescription>
-              This invite link is no longer valid. Please ask for a new invitation.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Link to="/" preload="intent" className="block">
-              <Button variant="outline" className="w-full">
-                Go to lawn
-              </Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
+      <StatusCard
+        icon={<AlertCircle className="h-6 w-6 text-[#dc2626]" />}
+        tone="error"
+        title="Invalid or expired invite"
+        description="This invite link is no longer valid. Please ask for a new invitation."
+      >
+        <CardContent>
+          <Link to="/" preload="intent" className="block">
+            <Button variant="outline" className="w-full">
+              Go to lawn
+            </Button>
+          </Link>
+        </CardContent>
+      </StatusCard>
     );
   }
 
   // User not signed in
   if (!user) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f0f0e8] p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border-2 border-[#1a1a1a] bg-[#e8e8e0]">
-              <Users className="h-6 w-6 text-[#888]" />
+      <StatusCard
+        icon={<Users className="h-6 w-6 text-[#888]" />}
+        tone="neutral"
+        title={<>You&apos;re invited to {invite.team?.name}</>}
+        description={
+          <>
+            {invite.invitedBy} has invited you to join as a {invite.role}.
+          </>
+        }
+      >
+        <CardContent className="space-y-4">
+          <div className="flex items-center gap-3 border-2 border-[#1a1a1a] bg-[#e8e8e0] p-3">
+            <Mail className="h-5 w-5 text-[#888]" />
+            <div>
+              <p className="text-sm text-[#888]">Invited email</p>
+              <p className="font-bold text-[#1a1a1a]">{invite.email}</p>
             </div>
-            <CardTitle>You&apos;re invited to {invite.team?.name}</CardTitle>
-            <CardDescription>
-              {invite.invitedBy} has invited you to join as a {invite.role}.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="flex items-center gap-3 border-2 border-[#1a1a1a] bg-[#e8e8e0] p-3">
-              <Mail className="h-5 w-5 text-[#888]" />
-              <div>
-                <p className="text-sm text-[#888]">Invited email</p>
-                <p className="font-bold text-[#1a1a1a]">{invite.email}</p>
-              </div>
-            </div>
-            <p className="text-center text-sm text-[#888]">
-              Sign in with the email address above to accept this invite.
-            </p>
-            <a
-              href={`/sign-in?redirect_url=${encodeURIComponent(`/invite/${token}`)}`}
-              className="block"
-            >
-              <Button className="w-full">Sign in to accept</Button>
-            </a>
-          </CardContent>
-        </Card>
-      </div>
+          </div>
+          <p className="text-center text-sm text-[#888]">
+            Sign in with the email address above to accept this invite.
+          </p>
+          <a
+            href={`/sign-in?redirect_url=${encodeURIComponent(`/invite/${token}`)}`}
+            className="block"
+          >
+            <Button className="w-full">Sign in to accept</Button>
+          </a>
+        </CardContent>
+      </StatusCard>
     );
   }
 
   // User signed in but with different email
   if (user.primaryEmailAddress?.emailAddress !== invite.email) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f0f0e8] p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border-2 border-[#ca8a04] bg-[#ca8a04]/10">
-              <AlertCircle className="h-6 w-6 text-[#ca8a04]" />
-            </div>
-            <CardTitle>Different email address</CardTitle>
-            <CardDescription>
-              This invite was sent to {invite.email}, but you&apos;re signed in as{" "}
-              {user.primaryEmailAddress?.emailAddress}.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-center text-sm text-[#888]">
-              Please sign in with the correct email address to accept this invite.
-            </p>
-            <a
-              href={`/sign-in?redirect_url=${encodeURIComponent(`/invite/${token}`)}`}
-              className="block"
-            >
-              <Button className="w-full" variant="outline">
-                Sign in with different account
-              </Button>
-            </a>
-          </CardContent>
-        </Card>
-      </div>
+      <StatusCard
+        icon={<AlertCircle className="h-6 w-6 text-[#ca8a04]" />}
+        tone="warning"
+        title="Different email address"
+        description={
+          <>
+            This invite was sent to {invite.email}, but you&apos;re signed in as{" "}
+            {user.primaryEmailAddress?.emailAddress}.
+          </>
+        }
+      >
+        <CardContent className="space-y-4">
+          <p className="text-center text-sm text-[#888]">
+            Please sign in with the correct email address to accept this invite.
+          </p>
+          <a
+            href={`/sign-in?redirect_url=${encodeURIComponent(`/invite/${token}`)}`}
+            className="block"
+          >
+            <Button className="w-full" variant="outline">
+              Sign in with different account
+            </Button>
+          </a>
+        </CardContent>
+      </StatusCard>
     );
   }
 
   // User signed in with correct email
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#f0f0e8] p-4">
-      <Card className="w-full max-w-md">
-        <CardHeader className="text-center">
-          <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border-2 border-[#1a1a1a] bg-[#e8e8e0]">
-            <Users className="h-6 w-6 text-[#888]" />
+    <StatusCard
+      icon={<Users className="h-6 w-6 text-[#888]" />}
+      tone="neutral"
+      title={<>Join {invite.team?.name}</>}
+      description={
+        <>
+          {invite.invitedBy} has invited you to join as a{" "}
+          <Badge variant="secondary">{invite.role}</Badge>
+        </>
+      }
+    >
+      <CardContent className="space-y-4">
+        {error && (
+          <div className="border-2 border-[#dc2626] bg-[#dc2626]/10 p-3 text-sm text-[#dc2626]">
+            {error}
           </div>
-          <CardTitle>Join {invite.team?.name}</CardTitle>
-          <CardDescription>
-            {invite.invitedBy} has invited you to join as a{" "}
-            <Badge variant="secondary">{invite.role}</Badge>
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {error && (
-            <div className="border-2 border-[#dc2626] bg-[#dc2626]/10 p-3 text-sm text-[#dc2626]">
-              {error}
-            </div>
+        )}
+        <Button className="w-full" onClick={handleAccept} disabled={isAccepting}>
+          {isAccepting ? (
+            "Joining..."
+          ) : (
+            <>
+              <Check className="mr-2 h-4 w-4" />
+              Accept invitation
+            </>
           )}
-          <Button className="w-full" onClick={handleAccept} disabled={isAccepting}>
-            {isAccepting ? (
-              "Joining..."
-            ) : (
-              <>
-                <Check className="mr-2 h-4 w-4" />
-                Accept invitation
-              </>
-            )}
+        </Button>
+        <Link to="/" preload="intent" className="block">
+          <Button variant="ghost" className="w-full">
+            Decline
           </Button>
-          <Link to="/" preload="intent" className="block">
-            <Button variant="ghost" className="w-full">
-              Decline
-            </Button>
-          </Link>
-        </CardContent>
-      </Card>
-    </div>
+        </Link>
+      </CardContent>
+    </StatusCard>
   );
 }

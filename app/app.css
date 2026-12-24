@@ -5,7 +5,6 @@
 :root {
   /* Core palette - warm cream and dark */
   --background: #f0f0e8;
-  --background-alt: #1a1a1a;
   --surface: #ffffff;
   --surface-alt: #e8e8e0;
   --surface-strong: #1a1a1a;
@@ -14,7 +13,6 @@
   /* Text */
   --foreground: #1a1a1a;
   --foreground-muted: #888888;
-  --foreground-subtle: #aaaaaa;
   --foreground-inverse: #f0f0e8;
 
   /* Borders */
@@ -30,59 +28,25 @@
 
   /* Semantic colors */
   --destructive: #dc2626;
-  --destructive-subtle: #fef2f2;
-  --success: #16a34a;
-  --success-subtle: #f0fdf4;
   --warning: #ca8a04;
-  --warning-subtle: #fefce8;
-
-  /* Focus */
-  --ring: var(--accent);
   color-scheme: light;
 }
 
-:root[data-theme="dark"] {
-  /* Core palette - deep olive/charcoal */
-  --background: #101410;
-  --background-alt: #e7ede4;
-  --surface: #171c17;
-  --surface-alt: #202720;
-  --surface-strong: #2a332b;
-  --surface-muted: #2b332b;
-
-  /* Text */
-  --foreground: #e7ede4;
-  --foreground-muted: #9aa79b;
-  --foreground-subtle: #7e897f;
-  --foreground-inverse: #101410;
-
-  /* Borders */
-  --border: #e7ede4;
-  --border-subtle: #374038;
-  --shadow-color: #7cb87c;
-  --shadow-accent: #7cb87c;
-
-  /* Accent - forest green lifted for dark backgrounds */
-  --accent: #7cb87c;
-  --accent-hover: #91c991;
-  --accent-light: #b8ddb8;
-
-  /* Semantic colors */
-  --destructive: #f87171;
-  --destructive-subtle: #2d1618;
-  --success: #4ade80;
-  --success-subtle: #14291a;
-  --warning: #fbbf24;
-  --warning-subtle: #2f250f;
-
-  color-scheme: dark;
+@custom-variant dark-theme {
+  &[data-theme="dark"] {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:not([data-theme="light"]) {
+      @slot;
+    }
+  }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
+:root {
+  @variant dark-theme {
     /* Core palette - deep olive/charcoal */
     --background: #101410;
-    --background-alt: #e7ede4;
     --surface: #171c17;
     --surface-alt: #202720;
     --surface-strong: #2a332b;
@@ -91,7 +55,6 @@
     /* Text */
     --foreground: #e7ede4;
     --foreground-muted: #9aa79b;
-    --foreground-subtle: #7e897f;
     --foreground-inverse: #101410;
 
     /* Borders */
@@ -107,30 +70,19 @@
 
     /* Semantic colors */
     --destructive: #f87171;
-    --destructive-subtle: #2d1618;
-    --success: #4ade80;
-    --success-subtle: #14291a;
     --warning: #fbbf24;
-    --warning-subtle: #2f250f;
 
     color-scheme: dark;
   }
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
   --font-sans: "Geist Variable", system-ui, -apple-system, sans-serif;
   --font-mono: "Geist Mono Variable", ui-monospace, monospace;
-  --font-serif: Georgia, serif;
 }
 
 * {
   border-color: var(--border-subtle);
-}
-
-html {
-  color-scheme: light dark;
 }
 
 body {
@@ -181,24 +133,6 @@ body {
 }
 
 /* Animation keyframes */
-@keyframes fade-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes fade-out {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-
 @keyframes slide-up {
   from {
     opacity: 0;
@@ -210,97 +144,9 @@ body {
   }
 }
 
-@keyframes slide-in-from-top {
-  from {
-    transform: translateY(-8px);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
-@keyframes slide-in-from-bottom {
-  from {
-    transform: translateY(8px);
-    opacity: 0;
-  }
-  to {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
-
-@keyframes slide-in-from-left {
-  from {
-    transform: translateX(-8px);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
-@keyframes slide-in-from-right {
-  from {
-    transform: translateX(8px);
-    opacity: 0;
-  }
-  to {
-    transform: translateX(0);
-    opacity: 1;
-  }
-}
-
 .animate-in {
   animation: slide-up 0.4s ease-out forwards;
   opacity: 0;
-}
-
-.animate-out {
-  animation-duration: 150ms;
-  animation-timing-function: ease-out;
-  animation-fill-mode: forwards;
-}
-
-.fade-in-0 {
-  animation-name: fade-in;
-}
-.fade-out-0 {
-  animation-name: fade-out;
-}
-.slide-in-from-top-2 {
-  animation-name: slide-in-from-top;
-}
-.slide-in-from-bottom-2 {
-  animation-name: slide-in-from-bottom;
-}
-.slide-in-from-left-2 {
-  animation-name: slide-in-from-left;
-}
-.slide-in-from-right-2 {
-  animation-name: slide-in-from-right;
-}
-
-/* Focus visible styles */
-.focus-ring {
-  outline: none;
-}
-
-.focus-ring:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* Font utilities */
-.font-serif {
-  font-family: Georgia, serif;
-}
-
-.font-mono {
-  font-family: "Geist Mono Variable", ui-monospace, monospace;
 }
 
 /* Map legacy hardcoded utility tokens to theme vars so dark mode works app-wide */
@@ -324,22 +170,6 @@ body {
 [class~="bg-[#e8e8e0]"] {
   background-color: var(--surface-alt) !important;
 }
-[class~="text-[#e8e8e0]"] {
-  color: var(--foreground-inverse) !important;
-}
-[class~="border-[#e8e8e0]"] {
-  border-color: var(--border-subtle) !important;
-}
-
-[class~="bg-[#d8d8d0]"] {
-  background-color: var(--surface-muted) !important;
-}
-[class~="bg-[#333333]"] {
-  background-color: var(--surface-muted) !important;
-}
-[class~="bg-[#333]"] {
-  background-color: var(--surface-muted) !important;
-}
 [class~="border-[#333]"] {
   border-color: var(--border-subtle) !important;
 }
@@ -360,12 +190,6 @@ body {
 [class~="border-[#ccc]"] {
   border-color: var(--border-subtle) !important;
 }
-[class~="text-[#cccccc]"] {
-  color: var(--border-subtle) !important;
-}
-[class~="border-[#cccccc]"] {
-  border-color: var(--border-subtle) !important;
-}
 
 [class~="bg-[#2d5a2d]"] {
   background-color: var(--accent) !important;
@@ -377,17 +201,11 @@ body {
   border-color: var(--accent) !important;
 }
 
-[class~="bg-[#3a6a3a]"] {
-  background-color: var(--accent-hover) !important;
-}
 [class~="text-[#7cb87c]"] {
   color: var(--accent-light) !important;
 }
 [class~="bg-[#7cb87c]"] {
   background-color: var(--accent-light) !important;
-}
-[class~="border-[#7cb87c]"] {
-  border-color: var(--accent-light) !important;
 }
 
 [class~="text-[#dc2626]"] {

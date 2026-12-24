@@ -3,10 +3,6 @@ import { PREWARM_DEBOUNCE_MS } from "@/lib/convexRouteData";
 
 type PrewarmFn = () => void | Promise<void>;
 
-type UseRoutePrewarmIntentOptions = {
-  debounceMs?: number;
-};
-
 type RoutePrewarmIntentHandlers = {
   onMouseEnter: () => void;
   onFocus: () => void;
@@ -15,11 +11,7 @@ type RoutePrewarmIntentHandlers = {
   onBlur: () => void;
 };
 
-export function createRoutePrewarmIntent(
-  prewarmFn: PrewarmFn,
-  options: UseRoutePrewarmIntentOptions = {},
-) {
-  const debounceMs = options.debounceMs ?? PREWARM_DEBOUNCE_MS;
+export function createRoutePrewarmIntent(prewarmFn: PrewarmFn, debounceMs = PREWARM_DEBOUNCE_MS) {
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   const cancel = () => {
@@ -50,17 +42,11 @@ export function createRoutePrewarmIntent(
   return { handlers, cancel };
 }
 
-export function useRoutePrewarmIntent(
-  prewarmFn: PrewarmFn,
-  options: UseRoutePrewarmIntentOptions = {},
-): RoutePrewarmIntentHandlers {
+export function useRoutePrewarmIntent(prewarmFn: PrewarmFn): RoutePrewarmIntentHandlers {
   const prewarmRef = useRef(prewarmFn);
   prewarmRef.current = prewarmFn;
 
-  const controller = useMemo(
-    () => createRoutePrewarmIntent(() => prewarmRef.current(), options),
-    [options.debounceMs],
-  );
+  const controller = useMemo(() => createRoutePrewarmIntent(() => prewarmRef.current()), []);
 
   useEffect(() => {
     return () => {

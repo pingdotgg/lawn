@@ -1,5 +1,4 @@
 import { HeadContent, Outlet, Scripts, createRootRoute } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 
 import { NotFound } from "@/components/ui/NotFound";
 import appCss from "../app.css?url";
@@ -51,14 +50,6 @@ export const Route = createRootRoute({
 });
 
 function RootComponent() {
-  return (
-    <RootDocument>
-      <Outlet />
-    </RootDocument>
-  );
-}
-
-function RootDocument({ children }: { children: ReactNode }) {
   const themeInitScript = `
     (() => {
       try {
@@ -82,7 +73,7 @@ function RootDocument({ children }: { children: ReactNode }) {
       </head>
       <body className="h-full antialiased" suppressHydrationWarning>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
-        {children}
+        <Outlet />
         <Scripts />
       </body>
     </html>

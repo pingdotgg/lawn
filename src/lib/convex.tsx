@@ -1,5 +1,3 @@
-"use client";
-
 import { ConvexReactClient } from "convex/react";
 import { ConvexProviderWithClerk } from "convex/react-clerk";
 import { useAuth } from "@clerk/tanstack-react-start";
@@ -29,5 +27,3 @@ export function ClerkConvexProvider({ children }: { children: ReactNode }) {
     </ClerkClientProvider>
   );
 }
-
-export { convex };

@@ -28,5 +28,3 @@ export function AuthShell({ children }: { children: ReactNode }) {
     </div>
   );
 }
-
-export default AuthShell;

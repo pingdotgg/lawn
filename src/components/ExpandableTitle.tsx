@@ -1,13 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 
-export function isTitleOverflowing(
-  container: Pick<HTMLElement, "clientWidth">,
-  text: Pick<HTMLElement, "scrollWidth">,
-) {
-  return text.scrollWidth > container.clientWidth + 1;
-}
-
 export function ExpandableTitle({ title, className }: { title: string; className?: string }) {
   const [expanded, setExpanded] = useState(false);
   const [canExpand, setCanExpand] = useState(false);
@@ -20,10 +13,9 @@ export function ExpandableTitle({ title, className }: { title: string; className
     if (!containerRef.current || !measurementRef.current) return;
     const container = containerRef.current;
     const measurement = measurementRef.current;
-    const measure = () => setCanExpand(isTitleOverflowing(container, measurement));
+    const measure = () => setCanExpand(measurement.scrollWidth > container.clientWidth + 1);
     measure();
 
-    if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(container);
     return () => observer.disconnect();

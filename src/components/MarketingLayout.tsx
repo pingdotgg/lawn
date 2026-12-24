@@ -2,16 +2,15 @@ import type { ReactNode } from "react";
 import { MarketingNav } from "./MarketingNav";
 import { MarketingFooter } from "./MarketingFooter";
 
-const lightModeVars = {
+// Force light mode variables to override the global app.css dark mode behavior
+export const lightModeVars = {
   "--background": "#f0f0e8",
-  "--background-alt": "#1a1a1a",
   "--surface": "#ffffff",
   "--surface-alt": "#e8e8e0",
   "--surface-strong": "#1a1a1a",
   "--surface-muted": "#d8d8d0",
   "--foreground": "#1a1a1a",
   "--foreground-muted": "#888888",
-  "--foreground-subtle": "#aaaaaa",
   "--foreground-inverse": "#f0f0e8",
   "--border": "#1a1a1a",
   "--border-subtle": "#cccccc",

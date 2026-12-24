@@ -59,15 +59,6 @@ function splitTrailingPunctuation(candidate: string) {
   };
 }
 
-function isValidHttpUrl(value: string) {
-  try {
-    const url = new URL(value);
-    return (url.protocol === "http:" || url.protocol === "https:") && Boolean(url.hostname);
-  } catch {
-    return false;
-  }
-}
-
 function appendText(parts: CommentTextPart[], value: string) {
   if (!value) return;
 
@@ -91,10 +82,11 @@ export function parseCommentLinks(text: string) {
     appendText(parts, text.slice(cursor, matchIndex));
 
     const { link, trailingText } = splitTrailingPunctuation(candidate);
-    if (link && isValidHttpUrl(link)) {
+    try {
+      new URL(link);
       parts.push({ type: "link", value: link, href: link });
       appendText(parts, trailingText);
-    } else {
+    } catch {
       appendText(parts, candidate);
     }
 
