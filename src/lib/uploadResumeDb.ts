@@ -41,7 +41,10 @@ function openDb(): Promise<IDBDatabase> {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onerror = () => reject(request.error ?? new Error("Failed to open upload resume DB"));
     request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE_NAME, { keyPath: "videoId" });
+      // Nothing here reads the index, but earlier releases need it if a deploy is rolled back.
+      request.result
+        .createObjectStore(STORE_NAME, { keyPath: "videoId" })
+        .createIndex("by_fingerprint", "fileFingerprint");
     };
     request.onsuccess = () => resolve(request.result);
   });

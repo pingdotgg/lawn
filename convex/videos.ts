@@ -188,15 +188,11 @@ async function deleteVideoDependentsBatch(
   remaining -= comments.length;
   if (remaining === 0) return { deleted, done: false };
 
-  while (remaining > 0) {
-    const link = await ctx.db
-      .query("shareLinks")
-      .withIndex("by_video", (q) => q.eq("videoId", videoId))
-      .first();
-    if (!link) {
-      return { deleted, done: true };
-    }
-
+  const links = await ctx.db
+    .query("shareLinks")
+    .withIndex("by_video", (q) => q.eq("videoId", videoId))
+    .take(remaining);
+  for (const link of links) {
     const grants = await ctx.db
       .query("shareAccessGrants")
       .withIndex("by_share_link", (q) => q.eq("shareLinkId", link._id))
@@ -213,7 +209,8 @@ async function deleteVideoDependentsBatch(
     remaining--;
   }
 
-  return { deleted, done: false };
+  // With budget left, `take` had room for more links and found none.
+  return { deleted, done: remaining > 0 };
 }
 
 /** For a video whose row is already deleted. */
