@@ -70,7 +70,6 @@
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "@types/sharp": "^0.32.0",
     "@vitejs/plugin-react": "^5.1.0",
     "concurrently": "^9.2.1",
     "convex-test": "^0.0.53",

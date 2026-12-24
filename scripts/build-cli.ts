@@ -42,8 +42,6 @@ const checksums = platforms.map((platform) => {
       "--no-compile-autoload-dotenv",
       "--no-compile-autoload-bunfig",
       `--target=bun-${target}`,
-      "--define",
-      `LAWN_BUILD_VERSION=${JSON.stringify(version)}`,
       "cli/src/index.ts",
       "--outfile",
       binary,

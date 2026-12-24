@@ -15,9 +15,6 @@ import {
 import { help, integer, isCommand, parse } from "./commands";
 import { describeFile, download, upload } from "./files";
 
-declare const LAWN_BUILD_VERSION: string | undefined;
-const buildVersion = typeof LAWN_BUILD_VERSION === "string" ? LAWN_BUILD_VERSION : version;
-
 async function selfUpdate() {
   if (basename(process.execPath) !== "lawn") {
     throw new Error(
@@ -57,7 +54,7 @@ function confirmed(yes: boolean | undefined) {
 }
 
 async function run([name, ...args]: string[]) {
-  if (name === "--version" || name === "-v") return { version: buildVersion };
+  if (name === "--version" || name === "-v") return { version };
   if (!name || name === "--help" || name === "-h") return help();
   if (name === "help") return help(args[0]);
   if (!isCommand(name)) throw new Error("Unknown command. Run lawn --help or lawn skill.");

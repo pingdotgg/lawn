@@ -1,18 +1,10 @@
 "$schema" = "https://conductor.build/schemas/settings.repo.schema.json"
 
 [scripts]
-# Install JS deps with bun (repo pins bun@1.3.6 and commits bun.lock), then
-# provision THIS worktree's own anonymous local Convex deployment: configure it,
-# seed its env vars from .env.local (+ derive CLERK_JWT_ISSUER_DOMAIN), and push.
-# Data lives in ./.convex (git-ignored) so every workspace is isolated.
-# convex/_generated is committed, so no codegen step is needed for typecheck.
-# (First-ever run downloads the ~150MB local backend binary; it is then cached
-# globally and shared across worktrees.)
+# See the headers of these two scripts for what they do. The first run on a
+# machine downloads the ~150MB Convex backend binary. No codegen step is needed,
+# because convex/_generated is committed.
 setup = "bun install && bash scripts/convex-local-setup.sh"
-
-# Run the full dev stack in one process group: the local Convex backend +
-# the Vite dev server. Vite serves on $CONDUCTOR_PORT; the local backend uses
-# $CONDUCTOR_PORT+1 / +2. `convex dev` writes the local URL into VITE_CONVEX_URL.
 run = "bash scripts/dev.sh"
 
 # Each worktree has its own local Convex deployment and its own port range, so

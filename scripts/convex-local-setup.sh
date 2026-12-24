@@ -12,7 +12,7 @@
 #      CONVEX_DEPLOYMENT=dev:... value that .env.local was copied in with.
 #   2. Seeds the deployment's environment variables (a fresh local backend
 #      starts with NONE), which is required for `convex dev` to push functions:
-#        - Stripe / Clerk / Chunkify / Autumn secrets found in .env.local
+#        - Stripe / Clerk secrets found in .env.local
 #        - CLERK_JWT_ISSUER_DOMAIN, derived from VITE_CLERK_PUBLISHABLE_KEY
 #          (push-blocking, and not stored in .env.local)
 #
@@ -38,34 +38,22 @@ fi
 
 # Pick ports. In Conductor each worktree gets a 10-port range from CONDUCTOR_PORT;
 # use +1/+2 for the local backend (the Vite dev server takes CONDUCTOR_PORT).
-cloud_port="${CONVEX_LOCAL_CLOUD_PORT:-}"
-site_port="${CONVEX_LOCAL_SITE_PORT:-}"
-if [ -z "$cloud_port" ] && [ -n "${CONDUCTOR_PORT:-}" ]; then
-  cloud_port=$((CONDUCTOR_PORT + 1))
-  site_port=$((CONDUCTOR_PORT + 2))
-fi
-port_flags=()
-if [ -n "$cloud_port" ]; then
-  port_flags=(--local-cloud-port "$cloud_port" --local-site-port "${site_port:-$((cloud_port + 1))}")
+convex_flags=(--once --tail-logs disable)
+if [ -n "${CONDUCTOR_PORT:-}" ]; then
+  convex_flags+=(--local-cloud-port "$((CONDUCTOR_PORT + 1))" --local-site-port "$((CONDUCTOR_PORT + 2))")
 fi
 
 echo "convex-local-setup: configuring anonymous local deployment..."
 # CONVEX_DEPLOYMENT= escapes any cloud "dev:" value so we configure LOCAL.
 # The first push fails until env is seeded (step 2); that is expected.
-if [ "${#port_flags[@]}" -gt 0 ]; then
-  CONVEX_AGENT_MODE=anonymous CONVEX_DEPLOYMENT='' \
-    bunx convex dev --once "${port_flags[@]}" --tail-logs disable >/dev/null 2>&1 || true
-else
-  CONVEX_AGENT_MODE=anonymous CONVEX_DEPLOYMENT='' \
-    bunx convex dev --once --tail-logs disable >/dev/null 2>&1 || true
-fi
+CONVEX_AGENT_MODE=anonymous CONVEX_DEPLOYMENT='' \
+  bunx convex dev "${convex_flags[@]}" >/dev/null 2>&1 || true
 
 echo "convex-local-setup: seeding deployment environment variables..."
 seed="$(mktemp)"
 trap 'rm -f "$seed"' EXIT
 # Backend runtime secrets only; drop client (VITE_) and selection (CONVEX_) vars.
-grep -hE '^(STRIPE_|CLERK_|CHUNKIFY_|AUTUMN_|RAILWAY_|MUX_)' .env.local .env.convex.local 2>/dev/null \
-  | grep -vE '^VITE_' > "$seed" || true
+grep -hE '^(STRIPE_|CLERK_|RAILWAY_|MUX_)' .env.local .env.convex.local 2>/dev/null > "$seed"
 # Derive CLERK_JWT_ISSUER_DOMAIN from the Clerk publishable key when not provided.
 # A Clerk pk_(test|live)_ key base64-encodes "<frontend-api-host>$"; the JWT
 # issuer is https://<that host>.
@@ -86,15 +74,13 @@ if [ -z "${issuer_domain:-}" ]; then
   exit 1
 fi
 
-if [ -s "$seed" ]; then
-  # Reads the now-configured anonymous deployment from .env.local (do NOT blank
-  # CONVEX_DEPLOYMENT here -- `convex env set` requires a configured deployment).
-  if CONVEX_AGENT_MODE=anonymous bunx convex env set --force --from-file "$seed" >/dev/null 2>&1; then
-    echo "convex-local-setup: seeded $(grep -c '=' "$seed" | tr -d ' ') variable(s)."
-  else
-    echo "convex-local-setup: ERROR - env seeding failed. Run \`bunx convex dev\` once to configure, then re-run this script." >&2
-    exit 1
-  fi
+# Reads the now-configured anonymous deployment from .env.local (do NOT blank
+# CONVEX_DEPLOYMENT here -- `convex env set` requires a configured deployment).
+if CONVEX_AGENT_MODE=anonymous bunx convex env set --force --from-file "$seed" >/dev/null 2>&1; then
+  echo "convex-local-setup: seeded $(grep -c '=' "$seed" | tr -d ' ') variable(s)."
+else
+  echo "convex-local-setup: ERROR - env seeding failed. Run \`bunx convex dev\` once to configure, then re-run this script." >&2
+  exit 1
 fi
 
 mkdir -p .convex && touch "$MARKER"

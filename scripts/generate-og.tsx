@@ -19,7 +19,6 @@ async function prepareBackground(): Promise<Buffer> {
   // Resize/crop grass to OG dimensions, then darken for text readability
   const bg = await sharp(grassBuf).resize(WIDTH, HEIGHT, { fit: "cover" }).toBuffer();
 
-  // Create a semi-transparent dark overlay
   const overlay = await sharp({
     create: {
       width: WIDTH,
@@ -31,7 +30,6 @@ async function prepareBackground(): Promise<Buffer> {
     .png()
     .toBuffer();
 
-  // Composite the overlay on top of the grass
   return sharp(bg)
     .composite([{ input: overlay }])
     .png()
@@ -40,12 +38,12 @@ async function prepareBackground(): Promise<Buffer> {
 
 function TextOverlay({
   title,
-  titleSize = 72,
+  titleSize,
   subtitle,
 }: {
   title: string;
-  titleSize?: number;
-  subtitle?: string;
+  titleSize: number;
+  subtitle: string;
 }) {
   return (
     <div
@@ -73,29 +71,27 @@ function TextOverlay({
         >
           {title}
         </div>
-        {subtitle && (
+        <div
+          style={{
+            display: "flex",
+          }}
+        >
           <div
             style={{
               display: "flex",
+              backgroundColor: "#f0f0e8",
+              color: "#1a1a1a",
+              padding: "14px 24px",
+              fontSize: 32,
+              fontWeight: 700,
+              letterSpacing: "-0.01em",
+              border: "2px solid #1a1a1a",
+              boxShadow: "4px 4px 0 #1a1a1a",
             }}
           >
-            <div
-              style={{
-                display: "flex",
-                backgroundColor: "#f0f0e8",
-                color: "#1a1a1a",
-                padding: "14px 24px",
-                fontSize: 32,
-                fontWeight: 700,
-                letterSpacing: "-0.01em",
-                border: "2px solid #1a1a1a",
-                boxShadow: "4px 4px 0 #1a1a1a",
-              }}
-            >
-              {subtitle}
-            </div>
+            {subtitle}
           </div>
-        )}
+        </div>
       </div>
     </div>
   );
@@ -154,14 +150,9 @@ const images: { name: string; jsx: ReturnType<typeof TextOverlay> }[] = [
 
 async function main() {
   console.log("Loading fonts...");
-  const [fontRegular, fontBold] = await Promise.all([
-    loadFont(
-      "https://fonts.gstatic.com/s/geistmono/v4/or3yQ6H-1_WfwkMZI_qYPLs1a-t7PU0AbeE9KJ5T.ttf",
-    ),
-    loadFont(
-      "https://fonts.gstatic.com/s/geistmono/v4/or3yQ6H-1_WfwkMZI_qYPLs1a-t7PU0AbeHaL55T.ttf",
-    ),
-  ]);
+  const fontBold = await loadFont(
+    "https://fonts.gstatic.com/s/geistmono/v4/or3yQ6H-1_WfwkMZI_qYPLs1a-t7PU0AbeHaL55T.ttf",
+  );
 
   console.log("Preparing background...");
   const bgPng = await prepareBackground();
@@ -170,7 +161,6 @@ async function main() {
   mkdirSync(outDir, { recursive: true });
 
   const fonts = [
-    { name: "Geist Mono", data: fontRegular, weight: 400 as const, style: "normal" as const },
     { name: "Geist Mono", data: fontBold, weight: 700 as const, style: "normal" as const },
   ];
 
@@ -178,7 +168,6 @@ async function main() {
     const svg = await satori(jsx, { width: WIDTH, height: HEIGHT, fonts });
     const textPng = await sharp(Buffer.from(svg)).png().toBuffer();
 
-    // Composite text on top of grass background
     const final = await sharp(bgPng)
       .composite([{ input: textPng }])
       .png()

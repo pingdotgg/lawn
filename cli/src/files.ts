@@ -97,12 +97,11 @@ async function uploadParts(token: string, video: string, path: string, plan: Jso
     (partNumber) => !have.has(partNumber),
   );
 
-  let uploaded = done.length;
   let lastReport = 0;
   const report = () => {
     if (Date.now() - lastReport < PROGRESS_INTERVAL_MS) return;
     lastReport = Date.now();
-    console.error(JSON.stringify({ video, uploadedParts: uploaded, totalParts: partCount }));
+    console.error(JSON.stringify({ video, uploadedParts: done.length, totalParts: partCount }));
   };
 
   for (let start = 0; start < missing.length; start += SIGN_BATCH) {
@@ -122,7 +121,6 @@ async function uploadParts(token: string, video: string, path: string, plan: Jso
           try {
             const etag = await putPart(text(next.url), file.slice(offset, offset + partSize));
             done.push({ partNumber, etag });
-            uploaded += 1;
             report();
           } catch (error) {
             failure ??= { error };
