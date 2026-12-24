@@ -7,8 +7,16 @@ import { requireProjectAccess, requireVideoAccess, type Actor } from "./auth";
 import { Doc, Id } from "./_generated/dataModel";
 import { generateUniqueToken } from "./security";
 import { resolveActiveShareGrant } from "./shareAccess";
-import { assertTeamCanStoreBytes, assertTeamHasActiveSubscription } from "./billingHelpers";
-import { assertVideoFileSizeAllowed } from "./uploadLimits";
+import {
+  assertTeamCanStoreBytes,
+  assertTeamHasActiveSubscription,
+  getVideoStorageBytes,
+} from "./billingHelpers";
+import {
+  ALREADY_UPLOADED_ERROR,
+  UNPROCESSED_FILE_ERROR,
+  assertVideoFileSizeAllowed,
+} from "./uploadLimits";
 
 const workflowStatusValidator = v.union(
   v.literal("review"),
@@ -19,6 +27,10 @@ const workflowStatusValidator = v.union(
 const visibilityValidator = v.union(v.literal("public"), v.literal("private"));
 const dashboardSortValidator = v.union(v.literal("last-uploaded"), v.literal("alphabetical"));
 
+// Convex stops an action after this long.
+const MAX_ACTION_DURATION_MS = 10 * 60 * 1000;
+const MEDIA_DELETION_MIN_BACKOFF_MS = 60 * 1000;
+const MEDIA_DELETION_MAX_BACKOFF_MS = 24 * 60 * 60 * 1000;
 const VIDEO_DEPENDENT_DELETE_BATCH_DOCS = 8;
 export const MAX_VIDEO_STACK_SIZE = 100;
 export const MAX_BULK_VIDEO_ACTION = 100;
@@ -158,13 +170,35 @@ async function rewireStackBeforeDelete(ctx: MutationCtx, video: Doc<"videos">) {
   }
 }
 
+// Storage and Mux calls are slow, and the video can move on meanwhile. An action therefore reports
+// back with the upload (`s3Key`) or the processing attempt (from `claimProcessing`) it worked on.
+const uploadProof = { s3Key: v.optional(v.string()), attempt: v.optional(v.number()) };
+
+function stillOwnsVideo(video: Doc<"videos">, proof: { s3Key?: string; attempt?: number }) {
+  const startingMux = video.status === "processing" && !video.muxAssetId;
+  if (proof.attempt !== undefined) return startingMux && video.uploadUpdatedAt === proof.attempt;
+  if (proof.s3Key !== undefined) {
+    return video.status === "uploading" && video.s3Key === proof.s3Key;
+  }
+  return video.status === "uploading" || startingMux;
+}
+
+// Fails the video but keeps its file, so processing can be retried.
+async function keepUploadedFile(ctx: MutationCtx, video: Doc<"videos">, uploadError?: string) {
+  await ctx.db.patch(video._id, {
+    muxAssetStatus: "errored",
+    uploadError,
+    status: "failed",
+    s3MultipartUploadId: undefined,
+    s3MultipartPartSizeBytes: undefined,
+    s3MultipartPartCount: undefined,
+    uploadUpdatedAt: Date.now(),
+  });
+}
+
+// Gives up the file. The trigger in convex/functions.ts queues it for deletion.
 async function failOrRollbackUpload(ctx: MutationCtx, video: Doc<"videos">, uploadError: string) {
-  if (
-    video.versionStackId &&
-    video.versionNumber !== undefined &&
-    video.status !== "ready" &&
-    !video.muxAssetId
-  ) {
+  if (video.versionStackId && video.versionNumber !== undefined) {
     await deleteVersionAndRenumberStack(ctx, video);
     const result = await deleteVideoDependentsBatch(
       ctx,
@@ -1177,6 +1211,12 @@ export const setUploadInfo = internalMutation({
     s3MultipartPartCount: v.optional(v.number()),
   },
   handler: async (ctx, args) => {
+    const video = await ctx.db.get(args.videoId);
+    if (!video) throw new ConvexError("Video not found");
+    if (video.status === "processing" || video.status === "ready") {
+      throw new ConvexError(ALREADY_UPLOADED_ERROR);
+    }
+
     await ctx.db.patch(args.videoId, {
       s3Key: args.s3Key,
       s3MultipartUploadId: args.s3MultipartUploadId,
@@ -1214,14 +1254,8 @@ export const assertVideoUploadAllowed = internalQuery({
     }
     assertVideoFileSizeAllowed(args.fileSize);
 
-    const currentBytes =
-      video.status !== "failed" &&
-      typeof video.fileSize === "number" &&
-      Number.isFinite(video.fileSize)
-        ? Math.max(0, video.fileSize)
-        : 0;
     const requestedBytes = Number.isFinite(args.fileSize) ? Math.max(0, args.fileSize) : 0;
-    const incrementalBytes = Math.max(0, requestedBytes - currentBytes);
+    const incrementalBytes = Math.max(0, requestedBytes - getVideoStorageBytes(video));
 
     if (incrementalBytes > 0) {
       await assertTeamCanStoreBytes(ctx, project.teamId, incrementalBytes);
@@ -1233,16 +1267,26 @@ export const assertVideoUploadAllowed = internalQuery({
   },
 });
 
+/**
+ * Records the real size and type of a file that is completely stored. Returns false when the video
+ * moved on. Throws when the team has no room for it, which must not cost the user the file.
+ */
 export const reconcileUploadedObjectMetadata = internalMutation({
   args: {
     videoId: v.id("videos"),
     fileSize: v.number(),
     contentType: v.string(),
+    ...uploadProof,
   },
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const video = await ctx.db.get(args.videoId);
-    if (!video) {
-      throw new Error("Video not found");
+    if (!video || !stillOwnsVideo(video, args)) {
+      if (args.s3Key && video?.s3Key !== args.s3Key) {
+        // Cancelled or deleted while storage was still putting the file together.
+        await ctx.db.insert("mediaDeletions", { s3Key: args.s3Key });
+      }
+      return false;
     }
 
     const project = await ctx.db.get(video.projectId);
@@ -1250,14 +1294,8 @@ export const reconcileUploadedObjectMetadata = internalMutation({
       throw new Error("Project not found");
     }
 
-    const declaredSize =
-      video.status !== "failed" &&
-      typeof video.fileSize === "number" &&
-      Number.isFinite(video.fileSize)
-        ? Math.max(0, video.fileSize)
-        : 0;
     const actualSize = Number.isFinite(args.fileSize) ? Math.max(0, args.fileSize) : 0;
-    const sizeDelta = actualSize - declaredSize;
+    const sizeDelta = actualSize - getVideoStorageBytes(video);
 
     if (sizeDelta > 0) {
       await assertTeamCanStoreBytes(ctx, project.teamId, sizeDelta);
@@ -1268,25 +1306,56 @@ export const reconcileUploadedObjectMetadata = internalMutation({
     await ctx.db.patch(args.videoId, {
       fileSize: actualSize,
       contentType: args.contentType,
-    });
-  },
-});
-
-export const markAsProcessing = internalMutation({
-  args: {
-    videoId: v.id("videos"),
-  },
-  handler: async (ctx, args) => {
-    await ctx.db.patch(args.videoId, {
-      status: "processing",
-      muxAssetStatus: "preparing",
-      uploadError: undefined,
       s3MultipartUploadId: undefined,
       s3MultipartPartSizeBytes: undefined,
       s3MultipartPartCount: undefined,
-      uploadUpdatedAt: Date.now(),
-      muxLastPolledAt: Date.now(),
     });
+    return true;
+  },
+});
+
+/**
+ * Decides who starts Mux for a stored file. Returns null when it already started. Otherwise the
+ * caller owns this attempt until it reports back with `attempt`.
+ */
+export const claimProcessing = internalMutation({
+  args: { videoId: v.id("videos") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      attempt: v.number(),
+      s3Key: v.string(),
+      contentType: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const video = await ctx.db.get(args.videoId);
+    if (!video) throw new ConvexError("Video not found");
+    if (video.status === "ready") return null;
+    if (video.status === "processing") {
+      if (video.muxAssetId) return null;
+      if (Date.now() - (video.uploadUpdatedAt ?? 0) < MAX_ACTION_DURATION_MS) {
+        throw new Error("Processing is still starting.");
+      }
+    }
+    if (!video.s3Key) {
+      throw new ConvexError("The uploaded file is no longer stored. Upload it again.");
+    }
+    if (video.s3MultipartUploadId) throw new Error("The upload is not finished yet.");
+
+    // No other write to a video that is starting Mux may touch `uploadUpdatedAt`: it is the proof.
+    const attempt = Date.now();
+    await ctx.db.patch(args.videoId, {
+      status: "processing",
+      muxAssetId: undefined,
+      muxPlaybackId: undefined,
+      muxAssetStatus: "preparing",
+      thumbnailUrl: undefined,
+      uploadError: undefined,
+      uploadUpdatedAt: attempt,
+      muxLastPolledAt: attempt,
+    });
+    return { attempt, s3Key: video.s3Key, contentType: video.contentType };
   },
 });
 
@@ -1343,28 +1412,27 @@ export const markMuxAssetAsFailed = internalMutation({
   },
 });
 
+/** Fails a video but keeps its file, so processing can be retried. */
 export const markAsFailed = internalMutation({
   args: {
     videoId: v.id("videos"),
     uploadError: v.optional(v.string()),
+    ...uploadProof,
   },
   handler: async (ctx, args) => {
-    await ctx.db.patch(args.videoId, {
-      muxAssetStatus: "errored",
-      uploadError: args.uploadError,
-      status: "failed",
-      s3MultipartUploadId: undefined,
-      s3MultipartPartSizeBytes: undefined,
-      s3MultipartPartCount: undefined,
-      uploadUpdatedAt: Date.now(),
-    });
+    const video = await ctx.db.get(args.videoId);
+    if (!video || !stillOwnsVideo(video, args)) return;
+
+    await keepUploadedFile(ctx, video, args.uploadError);
   },
 });
 
+/** Ends an upload and gives up its file: the user cancelled it, or the file cannot be used. */
 export const finalizeAbandonedUpload = internalMutation({
   args: {
     videoId: v.id("videos"),
     uploadError: v.string(),
+    ...uploadProof,
   },
   returns: v.object({
     removedVersion: v.boolean(),
@@ -1373,6 +1441,9 @@ export const finalizeAbandonedUpload = internalMutation({
     const video = await ctx.db.get(args.videoId);
     if (!video) {
       return { removedVersion: true };
+    }
+    if (!stillOwnsVideo(video, args)) {
+      return { removedVersion: false };
     }
 
     return {
@@ -1384,8 +1455,12 @@ export const finalizeAbandonedUpload = internalMutation({
 export const clearMultipartUploadId = internalMutation({
   args: {
     videoId: v.id("videos"),
+    s3Key: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
+    const video = await ctx.db.get(args.videoId);
+    if (!video || !stillOwnsVideo(video, args)) return;
+
     await ctx.db.patch(args.videoId, {
       s3MultipartUploadId: undefined,
       s3MultipartPartSizeBytes: undefined,
@@ -1445,7 +1520,11 @@ export const listStaleUploadCandidates = internalQuery({
 
     const candidates = [...legacyCandidates, ...datedCandidates];
 
-    return candidates.map((video) => ({ videoId: video._id }));
+    return candidates.map((video) => ({
+      videoId: video._id,
+      s3Key: video.s3Key,
+      fileSize: video.fileSize,
+    }));
   },
 });
 
@@ -1453,7 +1532,10 @@ export const claimStaleUpload = internalMutation({
   args: {
     videoId: v.id("videos"),
     cutoff: v.number(),
+    // Storage has the complete file. Only the client that should have reported it is gone.
+    isStored: v.boolean(),
   },
+  returns: v.boolean(),
   handler: async (ctx, args) => {
     const video = await ctx.db.get(args.videoId);
     if (
@@ -1461,34 +1543,15 @@ export const claimStaleUpload = internalMutation({
       video.status !== "uploading" ||
       (video.uploadUpdatedAt ?? video._creationTime) >= args.cutoff
     ) {
-      return null;
+      return false;
     }
 
-    const storage =
-      video.s3Key && video.s3MultipartUploadId
-        ? {
-            kind: "multipart" as const,
-            key: video.s3Key,
-            uploadId: video.s3MultipartUploadId,
-          }
-        : video.s3Key
-          ? {
-              kind: "object" as const,
-              key: video.s3Key,
-            }
-          : {
-              kind: "none" as const,
-            };
-    const removedVersion = await failOrRollbackUpload(
-      ctx,
-      video,
-      "Upload expired after a period of inactivity.",
-    );
-
-    return {
-      storage,
-      removedVersion,
-    };
+    if (args.isStored) {
+      await keepUploadedFile(ctx, video, UNPROCESSED_FILE_ERROR);
+    } else {
+      await failOrRollbackUpload(ctx, video, "Upload expired after a period of inactivity.");
+    }
+    return true;
   },
 });
 
@@ -1509,22 +1572,38 @@ export const clearUploadStorageInfo = internalMutation({
   },
 });
 
+/**
+ * Links the Mux asset created for a video. Returns false when the video moved on. With `attempt`
+ * the caller created the asset itself, so an unwanted one is deleted. Without it a webhook reports
+ * the asset, which may belong to another deployment that shares the Mux account.
+ */
 export const setMuxAssetReference = internalMutation({
   args: {
     videoId: v.id("videos"),
     muxAssetId: v.string(),
+    attempt: v.optional(v.number()),
   },
+  returns: v.boolean(),
   handler: async (ctx, args) => {
+    const video = await ctx.db.get(args.videoId);
+    if (video?.muxAssetId === args.muxAssetId) return true;
+
+    const isCurrent =
+      video?.status === "processing" &&
+      (args.attempt === undefined ? !video.muxAssetId : video.uploadUpdatedAt === args.attempt);
+    if (!isCurrent) {
+      if (args.attempt !== undefined) {
+        await ctx.db.insert("mediaDeletions", { muxAssetId: args.muxAssetId });
+      }
+      return false;
+    }
+
     await ctx.db.patch(args.videoId, {
       muxAssetId: args.muxAssetId,
       muxAssetStatus: "preparing",
-      status: "processing",
-      s3MultipartUploadId: undefined,
-      s3MultipartPartSizeBytes: undefined,
-      s3MultipartPartCount: undefined,
-      uploadUpdatedAt: Date.now(),
       muxLastPolledAt: Date.now(),
     });
+    return true;
   },
 });
 
@@ -1608,7 +1687,7 @@ export const claimMuxProcessingCandidates = internalMutation({
     // Order by muxLastPolledAt so the oldest-polled processing videos are
     // checked first, giving fair round-robin distribution across the queue.
     // Take extra headroom because some processing videos may not have a
-    // muxAssetId yet (the brief window between markAsProcessing and
+    // muxAssetId yet (the brief window between claimProcessing and
     // setMuxAssetReference); those are skipped by the guard below.
     const videos = await ctx.db
       .query("videos")
@@ -1637,20 +1716,32 @@ export const claimMuxProcessingCandidates = internalMutation({
 });
 
 export const listMediaDeletions = internalQuery({
-  args: {},
-  handler: async (ctx) => await ctx.db.query("mediaDeletions").take(100),
+  args: { now: v.number() },
+  handler: async (ctx, args) =>
+    await ctx.db
+      .query("mediaDeletions")
+      .withIndex("by_not_before", (q) => q.lte("notBefore", args.now))
+      .take(100),
 });
 
 export const finishMediaDeletion = internalMutation({
-  args: { id: v.id("mediaDeletions"), deleted: v.boolean() },
+  args: { id: v.id("mediaDeletions"), fileDeleted: v.boolean(), muxDeleted: v.boolean() },
   handler: async (ctx, args) => {
     const media = await ctx.db.get(args.id);
     if (!media) return;
-    await ctx.db.delete(args.id);
-    if (args.deleted) return;
-    // Back of the queue, so media that keeps failing cannot block the rest.
-    const { s3Key, s3MultipartUploadId, muxAssetId } = media;
-    await ctx.db.insert("mediaDeletions", { s3Key, s3MultipartUploadId, muxAssetId });
+    const s3Key = args.fileDeleted ? undefined : media.s3Key;
+    const muxAssetId = args.muxDeleted ? undefined : media.muxAssetId;
+    if (!s3Key && !muxAssetId) {
+      await ctx.db.delete(args.id);
+      return;
+    }
+
+    const attempts = (media.attempts ?? 0) + 1;
+    const backoff = Math.min(
+      MEDIA_DELETION_MIN_BACKOFF_MS * 2 ** (attempts - 1),
+      MEDIA_DELETION_MAX_BACKOFF_MS,
+    );
+    await ctx.db.patch(args.id, { s3Key, muxAssetId, attempts, notBefore: Date.now() + backoff });
   },
 });
 

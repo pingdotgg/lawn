@@ -1305,7 +1305,8 @@ test("hard failure after promotion rolls back a version before a Mux asset exist
       publicId: "promoted-v2",
     }),
   );
-  await t.mutation(internal.videos.markAsProcessing, { videoId: v2 });
+  await t.run((ctx) => ctx.db.patch(v2, { s3Key: "videos/promoted-v2/cut.mp4" }));
+  await t.mutation(internal.videos.claimProcessing, { videoId: v2 });
 
   const result = await t.mutation(internal.videos.finalizeAbandonedUpload, {
     videoId: v2,
@@ -1392,7 +1393,7 @@ test("failure after Mux promotion stays retryable as the latest version", async 
   expect(listed.page.map((video) => video._id)).toEqual([v2]);
 });
 
-test("abandoned upload with a Mux asset exercises the kept-as-failed branch", async () => {
+test("a late failure report never takes the file of a version that is already encoding", async () => {
   const t = convexTest(schema, modules);
   const videoId = await t.run(async (ctx) => {
     const teamId = await ctx.db.insert("teams", {
@@ -1441,13 +1442,11 @@ test("abandoned upload with a Mux asset exercises the kept-as-failed branch", as
   });
   expect(result.removedVersion).toBe(false);
 
-  const failed = await t.run((ctx) => ctx.db.get(videoId));
-  expect(failed).toMatchObject({
-    status: "failed",
-    muxAssetStatus: "errored",
-    uploadError: "Permanent processing failure.",
+  expect(await t.run((ctx) => ctx.db.get(videoId))).toMatchObject({
+    status: "processing",
+    muxAssetId: "mux-asset",
+    s3Key: "videos/kept-v2/cut.mp4",
   });
-  expect(failed?.s3Key).toBeUndefined();
 });
 
 test("stale provisional versions roll back even before storage is initiated", async () => {
@@ -1487,11 +1486,9 @@ test("stale provisional versions roll back even before storage is initiated", as
   const claimed = await t.mutation(internal.videos.claimStaleUpload, {
     videoId: v2,
     cutoff: Date.now() + 1000,
+    isStored: false,
   });
-  expect(claimed).toMatchObject({
-    storage: { kind: "none" },
-    removedVersion: true,
-  });
+  expect(claimed).toBe(true);
 
   const state = await t.run(async (ctx) => ({
     v1: await ctx.db.get(seeded.v1),

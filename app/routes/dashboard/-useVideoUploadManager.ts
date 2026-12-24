@@ -401,7 +401,8 @@ export function useVideoUploadManager() {
   const cancelUpload = useCallback(
     (uploadId: string) => {
       const upload = uploadsRef.current.find((item) => item.id === uploadId);
-      if (upload?.canRetryProcessing) {
+      if (upload?.status === "error") {
+        // Only hides the card. The server decided what happens to the file when the upload failed.
         updateUploads((prev) => prev.filter((item) => item.id !== uploadId));
         return;
       }

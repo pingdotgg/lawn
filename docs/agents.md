@@ -41,7 +41,7 @@ bunx convex run agentAuth:revokeUser '{"userId":"user_..."}'
 
 Preview deployments refuse destructive commands entirely.
 
-Upload commands only touch a video that is still waiting for its file. Restarting or aborting an upload on a finished video is refused, because the storage actions would reset or delete its file.
+Upload commands only touch a video that is still waiting for its file. Restarting or aborting an upload on a finished video is refused. Completing one again is safe: it returns the video and starts nothing twice.
 
 ## Audit trail
 
