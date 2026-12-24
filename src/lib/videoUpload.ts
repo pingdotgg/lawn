@@ -123,9 +123,8 @@ export class ResumableUploadError extends Error {
 }
 
 export class ProcessingRetryError extends Error {
-  constructor(error: unknown) {
-    const message = getUploadErrorMessage(error, "Processing failed");
-    super(message);
+  constructor() {
+    super("Your file is uploaded, but processing didn't start.");
     this.name = "ProcessingRetryError";
   }
 }
@@ -135,10 +134,22 @@ export function isResumableUploadError(error: unknown) {
 }
 
 export function isProcessingRetryError(error: unknown) {
-  return (
-    error instanceof ProcessingRetryError ||
-    (error instanceof Error && error.message.includes("Mux ingest failed after upload."))
-  );
+  return error instanceof ProcessingRetryError;
+}
+
+// Once every byte is uploaded, the server rejects a file for good only with a ConvexError.
+// Anything else (a Mux outage, a lost connection) leaves the stored file usable. Production
+// hides the text of plain errors, so never tell the two apart by message.
+export async function startProcessing(
+  markUploadComplete: VideoUploadActions["markUploadComplete"],
+  videoId: Id<"videos">,
+) {
+  try {
+    await markUploadComplete({ videoId });
+  } catch (error) {
+    if (error instanceof ConvexError) throw error;
+    throw new ProcessingRetryError();
+  }
 }
 
 type UploadedPart = { partNumber: number; etag: string };
@@ -712,7 +723,12 @@ async function uploadMultipartFile(args: {
     throw new Error("Multipart upload is missing one or more parts.");
   }
 
-  await actions.completeMultipartUpload({ videoId, parts: allParts });
+  try {
+    await actions.completeMultipartUpload({ videoId, parts: allParts });
+  } catch (error) {
+    if (error instanceof ConvexError) throw error;
+    throw new ResumableUploadError(error);
+  }
 }
 
 export async function uploadVideoFile(args: {
@@ -767,13 +783,6 @@ export async function uploadVideoFile(args: {
   }
 
   args.onProcessing?.();
-  try {
-    await args.actions.markUploadComplete({ videoId: args.videoId });
-  } catch (error) {
-    if (isProcessingRetryError(error)) {
-      throw new ProcessingRetryError(error);
-    }
-    throw error;
-  }
+  await startProcessing(args.actions.markUploadComplete, args.videoId);
   await deleteUploadResumeSession(args.videoId);
 }
