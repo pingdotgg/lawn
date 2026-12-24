@@ -28,7 +28,7 @@ type MoveVideoDialogProps = {
 
 export function MoveVideoDialog({ teamId, videos, open, onOpenChange }: MoveVideoDialogProps) {
   const folders = useQuery(api.projects.listForMove, open ? { teamId } : "skip");
-  const { moveVideoTo, moveVideosTo } = useMoveActions();
+  const { moveVideosTo } = useMoveActions();
   const [isMoving, setIsMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const video = videos.length === 1 ? videos[0] : null;
@@ -49,12 +49,10 @@ export function MoveVideoDialog({ teamId, videos, open, onOpenChange }: MoveVide
     if (videos.length === 0) return;
     setIsMoving(true);
     setError(null);
-    const result = video
-      ? await moveVideoTo(video._id, destProjectId)
-      : await moveVideosTo(
-          videos.map((item) => item._id),
-          destProjectId,
-        );
+    const result = await moveVideosTo(
+      videos.map((item) => item._id),
+      destProjectId,
+    );
     setIsMoving(false);
     if (result.ok) {
       onOpenChange(false);

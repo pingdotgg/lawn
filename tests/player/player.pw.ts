@@ -7,17 +7,30 @@ const mediaState = (page: Page) =>
     rate: video.playbackRate,
     source: video.currentSrc,
   }));
-async function ready(page: Page, path = "/") {
-  await page.goto(path);
-  await expect
-    .poll(() => page.locator("video").evaluate((video: HTMLVideoElement) => video.readyState))
-    .toBeGreaterThanOrEqual(2);
+async function seekToTen(page: Page) {
   await page.locator("video").evaluate((video: HTMLVideoElement) => {
     video.currentTime = 10;
   });
   await expect
     .poll(() => page.locator("video").evaluate((video: HTMLVideoElement) => video.seeking))
     .toBe(false);
+}
+async function expectSpeed(page: Page, speed: number) {
+  await expect(
+    page.getByRole("button", { name: `Playback speed ${speed}x`, exact: true }),
+  ).toBeVisible();
+}
+async function expectStopped(page: Page, ms = 150) {
+  const stopped = (await mediaState(page)).time;
+  await page.waitForTimeout(ms);
+  expect((await mediaState(page)).time).toBeCloseTo(stopped, 3);
+}
+async function ready(page: Page, path = "/") {
+  await page.goto(path);
+  await expect
+    .poll(() => page.locator("video").evaluate((video: HTMLVideoElement) => video.readyState))
+    .toBeGreaterThanOrEqual(2);
+  await seekToTen(page);
   await page.getByRole("region", { name: "Video player" }).focus();
 }
 
@@ -25,8 +38,6 @@ test("J/K/L, held keys, frame steps, Space, mute, fullscreen and browser shortcu
   page,
 }) => {
   await ready(page);
-  await page.keyboard.press("k");
-  expect((await mediaState(page)).paused).toBe(true);
   await page.keyboard.press("ArrowRight");
   expect((await mediaState(page)).time).toBeCloseTo(10 + 1 / 30, 3);
   await page.keyboard.press(",");
@@ -44,15 +55,13 @@ test("J/K/L, held keys, frame steps, Space, mute, fullscreen and browser shortcu
   await page.waitForTimeout(150);
   expect((await mediaState(page)).time).toBeCloseTo(stopped, 3);
   await page.keyboard.press("j");
-  await expect(page.getByRole("button", { name: "Playback speed -1x", exact: true })).toBeVisible();
+  await expectSpeed(page, -1);
   await expect.poll(async () => (await mediaState(page)).time).toBeLessThan(stopped - 0.1);
   expect((await mediaState(page)).rate).toBeGreaterThan(0);
   await page.keyboard.press("j");
-  await expect(page.getByRole("button", { name: "Playback speed -2x", exact: true })).toBeVisible();
+  await expectSpeed(page, -2);
   await page.keyboard.press("Space");
-  const reverseStopped = (await mediaState(page)).time;
-  await page.waitForTimeout(150);
-  expect((await mediaState(page)).time).toBeCloseTo(reverseStopped, 3);
+  await expectStopped(page);
   await page.keyboard.press("Control+l");
   await page.getByRole("region", { name: "Video player" }).focus();
   expect((await mediaState(page)).paused).toBe(true);
@@ -91,12 +100,7 @@ for (const mode of ["paused", "forward", "reverse"] as const) {
     await expect
       .poll(() => page.locator("video").evaluate((video: HTMLVideoElement) => video.readyState))
       .toBeGreaterThanOrEqual(2);
-    await page.locator("video").evaluate((video: HTMLVideoElement) => {
-      video.currentTime = 10;
-    });
-    await expect
-      .poll(() => page.locator("video").evaluate((video: HTMLVideoElement) => video.seeking))
-      .toBe(false);
+    await seekToTen(page);
     const video = await page.locator("video").elementHandle();
     const region = page.getByRole("region", { name: "Video player" });
     const initialBox = await region.boundingBox();
@@ -132,9 +136,7 @@ for (const mode of ["paused", "forward", "reverse"] as const) {
     if (mode === "forward")
       await expect.poll(async () => (await mediaState(page)).time).toBeGreaterThan(after.time);
     if (mode === "reverse") {
-      await expect(
-        page.getByRole("button", { name: "Playback speed -2x", exact: true }),
-      ).toBeVisible();
+      await expectSpeed(page, -2);
       await expect.poll(async () => (await mediaState(page)).time).toBeLessThan(after.time);
     }
   });
@@ -162,11 +164,9 @@ test("focused player buttons retain native Space activation and K always pauses"
   await expect.poll(async () => (await mediaState(page)).paused).toBe(true);
   await page.getByRole("button", { name: "Enter theater mode" }).click();
   await page.keyboard.press("j");
-  await expect(page.getByRole("button", { name: "Playback speed -1x", exact: true })).toBeVisible();
+  await expectSpeed(page, -1);
   await page.keyboard.press("k");
-  const stopped = (await mediaState(page)).time;
-  await page.waitForTimeout(150);
-  expect((await mediaState(page)).time).toBeCloseTo(stopped, 3);
+  await expectStopped(page);
 });
 
 test("speed button cycles from the reverse shuttle magnitude instead of a stale native rate", async ({
@@ -176,9 +176,7 @@ test("speed button cycles from the reverse shuttle magnitude instead of a stale 
   await page.keyboard.press("j");
   await page.keyboard.press("j");
   await page.getByRole("button", { name: "Playback speed -2x", exact: true }).click();
-  await expect(
-    page.getByRole("button", { name: "Playback speed 0.5x", exact: true }),
-  ).toBeVisible();
+  await expectSpeed(page, 0.5);
   await expect.poll(async () => (await mediaState(page)).rate).toBe(0.5);
   await expect.poll(async () => (await mediaState(page)).paused).toBe(false);
   const time = (await mediaState(page)).time;
@@ -219,23 +217,17 @@ for (const direction of ["j", "l"]) {
     expect((await mediaState(page)).time).toBeCloseTo(10 + (direction === "j" ? -1 : 1) / 30, 3);
     expect((await mediaState(page)).paused).toBe(true);
     await page.keyboard.down(direction);
-    const speed = direction === "j" ? "-0.5" : "0.5";
-    await expect(
-      page.getByRole("button", { name: `Playback speed ${speed}x`, exact: true }),
-    ).toBeVisible();
+    const speed = direction === "j" ? -0.5 : 0.5;
+    await expectSpeed(page, speed);
     const before = (await mediaState(page)).time;
     await expect
       .poll(async () => Math.abs((await mediaState(page)).time - before))
       .toBeGreaterThan(0.05);
     await page.keyboard.up(direction);
-    const stopped = (await mediaState(page)).time;
-    await page.waitForTimeout(250);
-    expect((await mediaState(page)).time).toBeCloseTo(stopped, 3);
+    await expectStopped(page, 250);
     await page.keyboard.up("k");
     await page.keyboard.press("l");
-    await expect(
-      page.getByRole("button", { name: "Playback speed 1x", exact: true }),
-    ).toBeVisible();
+    await expectSpeed(page, 1);
   });
 }
 
@@ -270,31 +262,23 @@ test("shuttle reaches 32x with safe native rates and remains controlled by Space
   });
   for (const speed of [1, 2, 4, 8, 16, 32]) {
     await page.keyboard.press("l");
-    await expect(
-      page.getByRole("button", { name: `Playback speed ${speed}x`, exact: true }),
-    ).toBeVisible();
+    await expectSpeed(page, speed);
   }
   const before = (await mediaState(page)).time;
   await expect.poll(async () => (await mediaState(page)).time).toBeGreaterThan(before);
   expect((await mediaState(page)).rate).toBeLessThanOrEqual(16);
   await page.keyboard.press("Space");
-  const stopped = (await mediaState(page)).time;
-  await page.waitForTimeout(100);
-  expect((await mediaState(page)).time).toBeCloseTo(stopped, 3);
+  await expectStopped(page, 100);
 });
 
 test("Option J/L plays half speed and Shift Space plays backward", async ({ page }) => {
   await ready(page);
   await page.keyboard.press("Alt+l");
-  await expect(
-    page.getByRole("button", { name: "Playback speed 0.5x", exact: true }),
-  ).toBeVisible();
+  await expectSpeed(page, 0.5);
   await page.keyboard.press("Alt+j");
-  await expect(
-    page.getByRole("button", { name: "Playback speed -0.5x", exact: true }),
-  ).toBeVisible();
+  await expectSpeed(page, -0.5);
   await page.keyboard.press("Shift+Space");
-  await expect(page.getByRole("button", { name: "Playback speed -1x", exact: true })).toBeVisible();
+  await expectSpeed(page, -1);
 });
 
 test("public player buttons keep their native Space action after mouse clicks", async ({

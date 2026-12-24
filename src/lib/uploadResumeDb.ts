@@ -16,75 +16,24 @@ export type UploadCreationIntent =
       versionStackId: Id<"videos">;
     };
 
-type UploadResumeIntent =
-  | {
-      kind: "standalone";
-      projectId: Id<"projects">;
-    }
-  | {
-      kind: "version";
-      versionStackId?: Id<"videos">;
-      sourceVideoId?: Id<"videos">;
-    };
-
 export type MultipartUploadResumeSession = {
   videoId: Id<"videos">;
-  creationIntent?: UploadResumeIntent;
-  // Legacy sessions predate explicit creation intents and are standalone.
-  projectId?: Id<"projects">;
-  fileName: string;
-  fileSize: number;
-  fileLastModified: number;
+  creationIntent: UploadCreationIntent;
   fileFingerprint: string;
-  strategy: "multipart";
   uploadId: string;
-  s3Key: string;
-  partSizeBytes: number;
-  partCount: number;
   completedParts: Array<{ partNumber: number; etag: string }>;
   updatedAt: number;
 };
-
-function getSessionCreationIntent(
-  session: MultipartUploadResumeSession,
-): UploadResumeIntent | undefined {
-  if (session.creationIntent) {
-    return session.creationIntent;
-  }
-  if (session.projectId) {
-    return { kind: "standalone", projectId: session.projectId };
-  }
-  return undefined;
-}
 
 export function uploadCreationIntentsMatch(
   session: MultipartUploadResumeSession,
   intent: UploadCreationIntent,
 ) {
-  const sessionIntent = getSessionCreationIntent(session);
-  if (!sessionIntent || sessionIntent.kind !== intent.kind) {
-    return false;
+  const sessionIntent = session.creationIntent;
+  if (sessionIntent.kind === "standalone") {
+    return intent.kind === "standalone" && sessionIntent.projectId === intent.projectId;
   }
-  if (intent.kind === "standalone") {
-    return sessionIntent.kind === "standalone" && sessionIntent.projectId === intent.projectId;
-  }
-  if (sessionIntent.kind !== "version") {
-    return false;
-  }
-  if (sessionIntent.versionStackId) {
-    return sessionIntent.versionStackId === intent.versionStackId;
-  }
-  return sessionIntent.sourceVideoId === intent.sourceVideoId;
-}
-
-export function getUploadResumeIntent(intent: UploadCreationIntent): UploadResumeIntent {
-  if (intent.kind === "standalone") {
-    return intent;
-  }
-  return {
-    kind: "version",
-    versionStackId: intent.versionStackId,
-  };
+  return intent.kind === "version" && sessionIntent.versionStackId === intent.versionStackId;
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -92,11 +41,7 @@ function openDb(): Promise<IDBDatabase> {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
     request.onerror = () => reject(request.error ?? new Error("Failed to open upload resume DB"));
     request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, { keyPath: "videoId" });
-        store.createIndex("by_fingerprint", "fileFingerprint", { unique: false });
-      }
+      request.result.createObjectStore(STORE_NAME, { keyPath: "videoId" });
     };
     request.onsuccess = () => resolve(request.result);
   });
@@ -109,41 +54,15 @@ function runTransaction<T>(
   return openDb().then(
     (db) =>
       new Promise<T>((resolve, reject) => {
-        let closed = false;
-        let settled = false;
-        let result: T;
-        const closeDb = () => {
-          if (closed) return;
-          closed = true;
-          db.close();
-        };
-        const rejectOnce = (error: Error) => {
-          if (settled) return;
-          settled = true;
-          closeDb();
-          reject(error);
-        };
-
         const transaction = db.transaction(STORE_NAME, mode);
-        const store = transaction.objectStore(STORE_NAME);
-        const request = run(store);
-        request.onerror = () => {
-          rejectOnce(request.error ?? new Error("Upload resume DB request failed"));
-        };
-        request.onsuccess = () => {
-          result = request.result as T;
-        };
+        const request = run(transaction.objectStore(STORE_NAME));
         transaction.oncomplete = () => {
-          if (settled) return;
-          settled = true;
-          closeDb();
-          resolve(result);
-        };
-        transaction.onerror = () => {
-          rejectOnce(transaction.error ?? new Error("Upload resume DB transaction failed"));
+          db.close();
+          resolve(request.result);
         };
         transaction.onabort = () => {
-          rejectOnce(transaction.error ?? new Error("Upload resume DB transaction aborted"));
+          db.close();
+          reject(transaction.error ?? new Error("Upload resume DB transaction aborted"));
         };
       }),
   );
@@ -154,16 +73,6 @@ export async function saveUploadResumeSession(session: MultipartUploadResumeSess
     await runTransaction("readwrite", (store) => store.put({ ...session, updatedAt: Date.now() }));
   } catch {
     // Resume persistence is best-effort and must not block uploads.
-  }
-}
-
-export async function loadUploadResumeSession(videoId: Id<"videos">) {
-  try {
-    return await runTransaction<MultipartUploadResumeSession | undefined>("readonly", (store) =>
-      store.get(videoId),
-    );
-  } catch {
-    return undefined;
   }
 }
 
@@ -189,12 +98,13 @@ export async function findUploadResumeSessionByFingerprint(
         .filter((session) => session.updatedAt < cutoff)
         .map((session) => deleteUploadResumeSession(session.videoId)),
     );
-    const sessions = await runTransaction<MultipartUploadResumeSession[]>("readonly", (store) =>
-      store.index("by_fingerprint").getAll(fingerprint),
-    );
-    return sessions
-      .filter((session) => session.updatedAt >= cutoff)
-      .filter((session) => uploadCreationIntentsMatch(session, intent))
+    return allSessions
+      .filter(
+        (session) =>
+          session.fileFingerprint === fingerprint &&
+          session.updatedAt >= cutoff &&
+          uploadCreationIntentsMatch(session, intent),
+      )
       .sort((a, b) => b.updatedAt - a.updatedAt)[0];
   } catch {
     return undefined;

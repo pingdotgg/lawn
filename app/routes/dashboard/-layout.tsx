@@ -5,7 +5,6 @@ import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
 
 import { Outlet, useLocation, useNavigate, useParams } from "@tanstack/react-router";
-import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -78,7 +77,6 @@ function DashboardUploadBoundary({
   routeProjectId,
   routeVideoId,
   uploadsEnabled,
-  canUploadToCurrentProject,
   currentProjectIsViewer,
   children,
 }: {
@@ -86,7 +84,6 @@ function DashboardUploadBoundary({
   routeProjectId?: Id<"projects">;
   routeVideoId?: Id<"videos">;
   uploadsEnabled: boolean;
-  canUploadToCurrentProject: boolean;
   currentProjectIsViewer: boolean;
   children: ReactNode;
 }) {
@@ -97,14 +94,11 @@ function DashboardUploadBoundary({
     uploadsEnabled && routeVideoId ? { videoId: routeVideoId } : "skip",
   );
   const [isGlobalDragActive, setIsGlobalDragActive] = useState(false);
-  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [pendingFiles, setPendingFiles] = useState<File[] | null>(null);
   const dragDepthRef = useRef(0);
   const shouldLoadUploadTargets =
     uploadsEnabled &&
-    (projectPickerOpen ||
-      pendingFiles !== null ||
-      (isGlobalDragActive && !routeProjectId && !routeVideoId));
+    (pendingFiles !== null || (isGlobalDragActive && !routeProjectId && !routeVideoId));
   const uploadTargets = useQuery(
     api.projects.listUploadTargets,
     shouldLoadUploadTargets ? (teamSlug ? { teamSlug } : {}) : "skip",
@@ -113,27 +107,17 @@ function DashboardUploadBoundary({
     useVideoUploadManager();
 
   const requestUpload = useCallback(
-    (inputFiles: File[], preferredProjectId?: Id<"projects">) => {
+    (inputFiles: File[]) => {
       if (!uploadsEnabled) return;
       const files = inputFiles.filter(isVideoFile);
       if (files.length === 0) return;
 
-      if (preferredProjectId) {
-        if (preferredProjectId === routeProjectId && currentProjectIsViewer) {
+      if (routeProjectId) {
+        if (currentProjectIsViewer) {
           window.alert("You need member access to upload to this project.");
           return;
         }
-        void uploadFilesToProject(preferredProjectId, files, teamSlug);
-        return;
-      }
-
-      if (routeProjectId && canUploadToCurrentProject) {
         void uploadFilesToProject(routeProjectId, files, teamSlug);
-        return;
-      }
-
-      if (routeProjectId && currentProjectIsViewer) {
-        window.alert("You need member access to upload to this project.");
         return;
       }
 
@@ -143,10 +127,8 @@ function DashboardUploadBoundary({
       }
 
       setPendingFiles(files);
-      setProjectPickerOpen(true);
     },
     [
-      canUploadToCurrentProject,
       currentProjectIsViewer,
       routeProjectId,
       teamSlug,
@@ -156,18 +138,14 @@ function DashboardUploadBoundary({
     ],
   );
 
-  const handleProjectSelected = useCallback(
-    (projectId: Id<"projects">) => {
-      const files = pendingFiles;
-      if (!files || files.length === 0) return;
-      const selectedTarget = uploadTargets?.find((target) => target.projectId === projectId);
+  const handleProjectSelected = (projectId: Id<"projects">) => {
+    const files = pendingFiles;
+    if (!files || files.length === 0) return;
+    const selectedTarget = uploadTargets?.find((target) => target.projectId === projectId);
 
-      setProjectPickerOpen(false);
-      setPendingFiles(null);
-      void uploadFilesToProject(projectId, files, selectedTarget?.teamSlug);
-    },
-    [pendingFiles, uploadFilesToProject, uploadTargets],
-  );
+    setPendingFiles(null);
+    void uploadFilesToProject(projectId, files, selectedTarget?.teamSlug);
+  };
 
   const requestVersionUpload = useCallback(
     (
@@ -183,18 +161,10 @@ function DashboardUploadBoundary({
     [teamSlug, uploadNewVersion, uploadsEnabled],
   );
 
-  const handleProjectPickerOpenChange = useCallback((open: boolean) => {
-    setProjectPickerOpen(open);
-    if (!open) {
-      setPendingFiles(null);
-    }
-  }, []);
-
   useEffect(() => {
     if (!uploadsEnabled) {
       dragDepthRef.current = 0;
       setIsGlobalDragActive(false);
-      setProjectPickerOpen(false);
       setPendingFiles(null);
       return;
     }
@@ -256,9 +226,7 @@ function DashboardUploadBoundary({
         return;
       }
 
-      const files = droppedFiles.filter(isVideoFile);
-      if (files.length === 0) return;
-      requestUpload(files);
+      requestUpload(droppedFiles);
     };
 
     window.addEventListener("dragenter", handleDragEnter);
@@ -325,7 +293,12 @@ function DashboardUploadBoundary({
         </div>
       )}
 
-      <Dialog open={projectPickerOpen} onOpenChange={handleProjectPickerOpenChange}>
+      <Dialog
+        open={pendingFiles !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingFiles(null);
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Choose a project</DialogTitle>
@@ -368,10 +341,7 @@ export default function DashboardLayout() {
     useConvexAuth();
   const location = useLocation();
   const { pathname, searchStr } = location;
-  const params = useParams({ strict: false });
-  const teamSlug = typeof params.teamSlug === "string" ? params.teamSlug : undefined;
-  const rawProjectId = typeof params.projectId === "string" ? params.projectId : undefined;
-  const rawVideoId = typeof params.videoId === "string" ? params.videoId : undefined;
+  const { teamSlug, projectId: rawProjectId, videoId: rawVideoId } = useParams({ strict: false });
   const publicPlaybackId = useQuery(
     api.videos.getPublicIdByVideoId,
     rawVideoId ? { videoId: rawVideoId } : "skip",
@@ -405,17 +375,12 @@ export default function DashboardLayout() {
   const routeVideoId = access.kind === "dashboard" ? workspaceContext?.video?._id : undefined;
   const resolvedTeamSlug = access.kind === "dashboard" ? workspaceContext?.team.slug : undefined;
   const currentTeamRole = access.kind === "dashboard" ? workspaceContext?.team.role : undefined;
-  const canUploadToCurrentProject = Boolean(
-    routeProjectId && currentTeamRole && currentTeamRole !== "viewer",
-  );
   const currentProjectIsViewer = currentTeamRole === "viewer";
 
   const publicRedirectId = access.kind === "redirect-public" ? access.publicId : undefined;
   const shouldRedirectToSignIn = access.kind === "redirect-sign-in";
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
-
     if (publicRedirectId) {
       window.location.replace(watchPath(publicRedirectId));
       return;
@@ -488,13 +453,12 @@ export default function DashboardLayout() {
 
   return (
     <CommandPaletteProvider>
-      <div className={cn("relative flex h-full flex-col bg-[#f0f0e8]")}>
+      <div className="relative flex h-full flex-col bg-[#f0f0e8]">
         <DashboardUploadBoundary
           teamSlug={resolvedTeamSlug}
           routeProjectId={routeProjectId}
           routeVideoId={routeVideoId}
           uploadsEnabled={access.kind === "dashboard" && !isWorkspaceContextHeld}
-          canUploadToCurrentProject={canUploadToCurrentProject}
           currentProjectIsViewer={currentProjectIsViewer}
         >
           {dashboardContent}

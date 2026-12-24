@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState } from "react";
+import { useState } from "react";
 import { cn } from "@/lib/utils";
 import { Upload } from "lucide-react";
 
@@ -13,7 +13,7 @@ interface DropZoneProps {
 export function DropZone({ onFilesSelected, disabled, className }: DropZoneProps) {
   const [isDragActive, setIsDragActive] = useState(false);
 
-  const handleDrag = useCallback((e: React.DragEvent) => {
+  const handleDrag = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
     if (e.type === "dragenter" || e.type === "dragover") {
@@ -21,38 +21,30 @@ export function DropZone({ onFilesSelected, disabled, className }: DropZoneProps
     } else if (e.type === "dragleave") {
       setIsDragActive(false);
     }
-  }, []);
+  };
 
-  const handleDrop = useCallback(
-    (e: React.DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      setIsDragActive(false);
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragActive(false);
 
-      if (disabled) return;
+    if (disabled) return;
 
-      const files = Array.from(e.dataTransfer.files).filter((file) =>
-        file.type.startsWith("video/"),
-      );
+    const files = Array.from(e.dataTransfer.files).filter((file) => file.type.startsWith("video/"));
 
-      if (files.length > 0) {
-        onFilesSelected(files);
-      }
-    },
-    [disabled, onFilesSelected],
-  );
+    if (files.length > 0) {
+      onFilesSelected(files);
+    }
+  };
 
-  const handleChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      if (disabled) return;
+  const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (disabled) return;
 
-      const files = e.target.files ? Array.from(e.target.files) : [];
-      if (files.length > 0) {
-        onFilesSelected(files);
-      }
-    },
-    [disabled, onFilesSelected],
-  );
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    if (files.length > 0) {
+      onFilesSelected(files);
+    }
+  };
 
   return (
     <div

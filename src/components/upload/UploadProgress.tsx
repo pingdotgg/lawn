@@ -12,8 +12,7 @@ function formatSpeed(bytesPerSecond: number): string {
   return `${formatBytes(bytesPerSecond)}/s`;
 }
 
-function formatTimeRemaining(seconds: number | null): string {
-  if (seconds === null || seconds <= 0) return "";
+function formatTimeRemaining(seconds: number): string {
   if (seconds < 60) return `${seconds}s`;
   if (seconds < 3600) return `${Math.ceil(seconds / 60)}m`;
   return `${Math.ceil(seconds / 3600)}h`;

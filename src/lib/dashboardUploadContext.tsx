@@ -2,7 +2,7 @@ import { createContext, useContext, type ReactNode } from "react";
 import type { Id } from "@convex/_generated/dataModel";
 
 export type DashboardUploadContextValue = {
-  requestUpload: (files: File[], preferredProjectId?: Id<"projects">) => void;
+  requestUpload: (files: File[]) => void;
   requestVersionUpload: (
     sourceVideoId: Id<"videos">,
     versionStackId: Id<"videos">,

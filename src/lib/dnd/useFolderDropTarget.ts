@@ -3,7 +3,6 @@ import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element
 import type { Id } from "@convex/_generated/dataModel";
 import { collectDescendantIds, type FolderNode } from "@/lib/folderTree";
 import type { DragPayload } from "./payload";
-import { readDragPayload } from "./payload";
 
 type UseFolderDropTargetArgs = {
   /**
@@ -94,17 +93,10 @@ export function useFolderDropTarget<T extends HTMLElement>(args: UseFolderDropTa
 
     return dropTargetForElements({
       element,
-      canDrop: ({ source }) => {
-        const payload = readDragPayload(source.data);
-        if (!payload) return false;
-        return computeCanDrop(payload, ctx());
-      },
-      getData: () => ({ targetProjectId: stateRef.current.targetProjectId }),
+      canDrop: ({ source }) => computeCanDrop(source.data as DragPayload, ctx()),
       onDragEnter: ({ source }) => {
-        const payload = readDragPayload(source.data);
-        if (!payload) return;
         setIsDraggedOver(true);
-        setCanDropHere(computeCanDrop(payload, ctx()));
+        setCanDropHere(computeCanDrop(source.data as DragPayload, ctx()));
       },
       onDragLeave: () => {
         setIsDraggedOver(false);
@@ -113,8 +105,7 @@ export function useFolderDropTarget<T extends HTMLElement>(args: UseFolderDropTa
       onDrop: ({ source }) => {
         setIsDraggedOver(false);
         setCanDropHere(false);
-        const payload = readDragPayload(source.data);
-        if (!payload) return;
+        const payload = source.data as DragPayload;
         if (!computeCanDrop(payload, ctx())) return;
         stateRef.current.onMove(payload);
       },

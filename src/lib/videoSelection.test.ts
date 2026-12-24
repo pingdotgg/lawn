@@ -26,11 +26,6 @@ test("selectRange keeps existing selections outside the range", () => {
   assert.deepEqual(sorted(selectRange(ids, "c", "d", new Set(["a", "c"]))), ["a", "c", "d"]);
 });
 
-test("selectRange adds only the target when the anchor is missing", () => {
-  assert.deepEqual([...selectRange(ids, "z", "d", new Set<string>())], ["d"]);
-  assert.deepEqual([...selectRange(ids, null, "d", new Set<string>())], ["d"]);
-});
-
 test("clickSelection toggles without shift and moves the anchor", () => {
   const next = clickSelection(ids, { selected: new Set(["a"]), anchor: "a" }, "c", false);
   assert.deepEqual(sorted(next.selected), ["a", "c"]);
@@ -44,6 +39,10 @@ test("clickSelection extends a range with shift", () => {
 });
 
 test("clickSelection toggles on shift-click without a usable anchor", () => {
+  assert.deepEqual(
+    [...clickSelection(ids, { selected: new Set<string>(), anchor: "z" }, "c", true).selected],
+    ["c"],
+  );
   assert.deepEqual(
     [...clickSelection(ids, { selected: new Set<string>(), anchor: null }, "c", true).selected],
     ["c"],

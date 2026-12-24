@@ -4,7 +4,7 @@ export const DASHBOARD_SORT_STORAGE_KEY = "lawn:dashboard-sort";
 
 type SortStorage = Pick<Storage, "getItem" | "setItem">;
 
-export function parseDashboardSort(value: unknown): DashboardSort | undefined {
+function parseDashboardSort(value: unknown): DashboardSort | undefined {
   return value === "alphabetical" || value === "last-uploaded" ? value : undefined;
 }
 

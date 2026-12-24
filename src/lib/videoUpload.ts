@@ -1,20 +1,15 @@
 import { ConvexError } from "convex/values";
+import type { FunctionArgs, FunctionReturnType } from "convex/server";
+import type { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import {
-  MAX_SIGN_PARTS_BATCH,
-  MULTIPART_UPLOAD_CONCURRENCY,
-  buildFileFingerprint,
-  formatMaxUploadSize,
-  isFileTooLarge,
-} from "@/lib/uploadLimits";
+import { MAX_SIGN_PARTS_BATCH, MULTIPART_UPLOAD_CONCURRENCY } from "@/lib/uploadLimits";
 import {
   deleteUploadResumeSession,
-  getUploadResumeIntent,
   saveUploadResumeSession,
   type MultipartUploadResumeSession,
   type UploadCreationIntent,
-  uploadCreationIntentsMatch,
 } from "@/lib/uploadResumeDb";
+import { chunk } from "@/lib/videoSelection";
 
 export type UploadProgressUpdate = {
   progress: number;
@@ -26,8 +21,6 @@ export type AsyncTaskQueue = {
   add<T>(task: () => Promise<T>): Promise<T>;
 };
 
-type FrameScheduler = (callback: () => void) => () => void;
-
 export function createAsyncTaskQueue(concurrency: number): AsyncTaskQueue {
   if (!Number.isInteger(concurrency) || concurrency < 1) {
     throw new RangeError("Upload concurrency must be a positive integer.");
@@ -38,10 +31,8 @@ export function createAsyncTaskQueue(concurrency: number): AsyncTaskQueue {
 
   const drain = () => {
     while (activeTasks < concurrency && pendingTasks.length > 0) {
-      const runTask = pendingTasks.shift();
-      if (!runTask) return;
       activeTasks += 1;
-      runTask();
+      pendingTasks.shift()();
     }
   };
 
@@ -59,52 +50,6 @@ export function createAsyncTaskQueue(concurrency: number): AsyncTaskQueue {
         });
         drain();
       });
-    },
-  };
-}
-
-function scheduleForNextFrame(callback: () => void) {
-  if (
-    typeof globalThis.requestAnimationFrame === "function" &&
-    typeof globalThis.cancelAnimationFrame === "function"
-  ) {
-    const frameId = globalThis.requestAnimationFrame(callback);
-    return () => globalThis.cancelAnimationFrame(frameId);
-  }
-
-  const timeoutId = globalThis.setTimeout(callback, 16);
-  return () => globalThis.clearTimeout(timeoutId);
-}
-
-export function createFrameCoalescedPublisher<T>(
-  publishUpdate: (update: T) => void,
-  schedule: FrameScheduler = scheduleForNextFrame,
-) {
-  let pendingUpdate: { value: T } | undefined;
-  let cancelScheduledFrame: (() => void) | undefined;
-
-  const emitPendingUpdate = () => {
-    cancelScheduledFrame = undefined;
-    const update = pendingUpdate;
-    pendingUpdate = undefined;
-    if (update) publishUpdate(update.value);
-  };
-
-  return {
-    publish(update: T) {
-      pendingUpdate = { value: update };
-      cancelScheduledFrame ??= schedule(emitPendingUpdate);
-    },
-    flush(update: T) {
-      pendingUpdate = { value: update };
-      cancelScheduledFrame?.();
-      cancelScheduledFrame = undefined;
-      emitPendingUpdate();
-    },
-    cancel() {
-      cancelScheduledFrame?.();
-      cancelScheduledFrame = undefined;
-      pendingUpdate = undefined;
     },
   };
 }
@@ -127,10 +72,6 @@ export class ProcessingRetryError extends Error {
     super("Your file is uploaded, but processing didn't start.");
     this.name = "ProcessingRetryError";
   }
-}
-
-export function isResumableUploadError(error: unknown) {
-  return error instanceof ResumableUploadError;
 }
 
 export function isProcessingRetryError(error: unknown) {
@@ -166,47 +107,16 @@ class UploadPartError extends Error {
   }
 }
 
-type InitiateSingle = {
-  strategy: "single";
-  url: string;
-  key: string;
-};
-
-type InitiateMultipart = {
-  strategy: "multipart";
-  key: string;
-  uploadId: string;
-  partSizeBytes: number;
-  partCount: number;
-  uploadedParts: UploadedPart[];
-};
-
-type InitiateAlreadyUploaded = {
-  strategy: "already_uploaded";
-  key: string;
-};
-
-export type InitiateVideoUploadResult =
-  | InitiateSingle
-  | InitiateMultipart
-  | InitiateAlreadyUploaded;
+type VideoActionsApi = typeof api.videoActions;
+type ActionCall<Name extends keyof VideoActionsApi> = (
+  args: FunctionArgs<VideoActionsApi[Name]>,
+) => Promise<FunctionReturnType<VideoActionsApi[Name]>>;
 
 export type VideoUploadActions = {
-  initiateVideoUpload: (args: {
-    videoId: Id<"videos">;
-    filename: string;
-    fileSize: number;
-    contentType: string;
-  }) => Promise<InitiateVideoUploadResult>;
-  signUploadParts: (args: {
-    videoId: Id<"videos">;
-    partNumbers: number[];
-  }) => Promise<{ parts: Array<{ partNumber: number; url: string }> }>;
-  completeMultipartUpload: (args: {
-    videoId: Id<"videos">;
-    parts: UploadedPart[];
-  }) => Promise<{ success: boolean }>;
-  markUploadComplete: (args: { videoId: Id<"videos"> }) => Promise<{ success: boolean }>;
+  initiateVideoUpload: ActionCall<"initiateVideoUpload">;
+  signUploadParts: ActionCall<"signUploadParts">;
+  completeMultipartUpload: ActionCall<"completeMultipartUpload">;
+  markUploadComplete: ActionCall<"markUploadComplete">;
 };
 
 function normalizeEtag(etag: string) {
@@ -319,13 +229,11 @@ async function uploadPartWithRetry(args: {
   onProgress: (loaded: number) => void;
 }) {
   let url = args.initialUrl;
-  let lastError: unknown;
 
-  for (let attempt = 1; attempt <= MAX_PART_UPLOAD_ATTEMPTS; attempt += 1) {
+  for (let attempt = 1; ; attempt += 1) {
     try {
       return await uploadPartWithXhr(url, args.blob, args.signal, args.onProgress);
     } catch (error) {
-      lastError = error;
       if (
         args.signal.aborted ||
         !shouldRetryPartUpload(error) ||
@@ -351,8 +259,46 @@ async function uploadPartWithRetry(args: {
       await waitForRetry(PART_RETRY_BASE_DELAY_MS * 2 ** (attempt - 1) + jitter, args.signal);
     }
   }
+}
 
-  throw lastError;
+function createProgressReporter(
+  totalBytes: number,
+  initialLoaded: number,
+  onProgress: (update: UploadProgressUpdate) => void,
+) {
+  let lastTime = Date.now();
+  let lastLoaded = initialLoaded;
+  let lastReportedAt = 0;
+  const recentSpeeds: number[] = [];
+
+  return (loaded: number, force = false) => {
+    const now = Date.now();
+    if (!force && now - lastReportedAt < 100) return;
+    lastReportedAt = now;
+
+    const totalLoaded = Math.min(totalBytes, loaded);
+    const percentage = Math.min(100, Math.round((totalLoaded / totalBytes) * 100));
+    const timeDelta = (now - lastTime) / 1000;
+    const bytesDelta = totalLoaded - lastLoaded;
+    if (timeDelta > 0.1) {
+      const speed = Math.max(0, bytesDelta / timeDelta);
+      recentSpeeds.push(speed);
+      if (recentSpeeds.length > 5) recentSpeeds.shift();
+      lastTime = now;
+      lastLoaded = totalLoaded;
+    }
+    const avgSpeed =
+      recentSpeeds.length > 0
+        ? recentSpeeds.reduce((sum, speed) => sum + speed, 0) / recentSpeeds.length
+        : 0;
+    const remaining = totalBytes - totalLoaded;
+    const eta = avgSpeed > 0 ? Math.ceil(remaining / avgSpeed) : null;
+    onProgress({
+      progress: percentage,
+      bytesPerSecond: avgSpeed,
+      estimatedSecondsRemaining: eta,
+    });
+  };
 }
 
 function uploadSingleWithXhr(
@@ -364,15 +310,11 @@ function uploadSingleWithXhr(
 ) {
   return new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    const progressPublisher = createFrameCoalescedPublisher(onProgress);
-    let lastTime = Date.now();
-    let lastLoaded = 0;
+    const reportProgress = createProgressReporter(file.size, 0, onProgress);
     let settled = false;
-    const recentSpeeds: number[] = [];
 
     const cleanup = () => {
       signal.removeEventListener("abort", onAbort);
-      progressPublisher.cancel();
     };
     const resolveOnce = () => {
       if (settled) return;
@@ -399,42 +341,13 @@ function uploadSingleWithXhr(
 
     xhr.upload.addEventListener("progress", (event) => {
       if (!event.lengthComputable || settled) return;
-
-      const percentage = Math.round((event.loaded / event.total) * 100);
-      const now = Date.now();
-      const timeDelta = (now - lastTime) / 1000;
-      const bytesDelta = event.loaded - lastLoaded;
-
-      if (timeDelta > 0.1) {
-        const speed = bytesDelta / timeDelta;
-        recentSpeeds.push(speed);
-        if (recentSpeeds.length > 5) recentSpeeds.shift();
-        lastTime = now;
-        lastLoaded = event.loaded;
-      }
-
-      const avgSpeed =
-        recentSpeeds.length > 0
-          ? recentSpeeds.reduce((sum, speed) => sum + speed, 0) / recentSpeeds.length
-          : 0;
-      const remaining = event.total - event.loaded;
-      const eta = avgSpeed > 0 ? Math.ceil(remaining / avgSpeed) : null;
-
-      progressPublisher.publish({
-        progress: percentage,
-        bytesPerSecond: avgSpeed,
-        estimatedSecondsRemaining: eta,
-      });
+      reportProgress(event.loaded);
     });
 
     xhr.addEventListener("load", () => {
       if (settled) return;
       if (xhr.status >= 200 && xhr.status < 300) {
-        progressPublisher.flush({
-          progress: 100,
-          bytesPerSecond: 0,
-          estimatedSecondsRemaining: 0,
-        });
+        onProgress({ progress: 100, bytesPerSecond: 0, estimatedSecondsRemaining: 0 });
         resolveOnce();
         return;
       }
@@ -453,14 +366,6 @@ function uploadSingleWithXhr(
     xhr.setRequestHeader("Content-Type", contentType);
     xhr.send(file);
   });
-}
-
-function chunkArray<T>(items: T[], size: number) {
-  const chunks: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    chunks.push(items.slice(index, index + size));
-  }
-  return chunks;
 }
 
 function mergeUploadedParts(...partGroups: UploadedPart[][]) {
@@ -527,21 +432,20 @@ async function runWithConcurrency<T>(
   }
 }
 
-async function persistResumeSession(session: MultipartUploadResumeSession) {
-  await saveUploadResumeSession(session);
-}
-
 async function uploadMultipartFile(args: {
   file: File;
   creationIntent: UploadCreationIntent;
   videoId: Id<"videos">;
-  initiate: InitiateMultipart;
+  initiate: Extract<
+    FunctionReturnType<VideoActionsApi["initiateVideoUpload"]>,
+    { strategy: "multipart" }
+  >;
   actions: VideoUploadActions;
   signal: AbortSignal;
   onProgress: (update: UploadProgressUpdate) => void;
   resumeSession?: MultipartUploadResumeSession;
   onResumingChange?: (resuming: boolean) => void;
-  fileFingerprint?: string;
+  fileFingerprint: string;
 }) {
   const {
     file,
@@ -555,21 +459,8 @@ async function uploadMultipartFile(args: {
     onResumingChange,
     fileFingerprint,
   } = args;
-  const canReuseResumeSession =
-    !!resumeSession &&
-    resumeSession.strategy === "multipart" &&
-    resumeSession.uploadId === initiate.uploadId &&
-    resumeSession.s3Key === initiate.key &&
-    resumeSession.partSizeBytes === initiate.partSizeBytes &&
-    resumeSession.partCount === initiate.partCount &&
-    resumeSession.fileSize === file.size &&
-    resumeSession.fileLastModified === file.lastModified &&
-    resumeSession.fileName === file.name &&
-    uploadCreationIntentsMatch(resumeSession, creationIntent);
+  const canReuseResumeSession = resumeSession?.uploadId === initiate.uploadId;
   onResumingChange?.(canReuseResumeSession);
-  if (resumeSession && !canReuseResumeSession) {
-    await deleteUploadResumeSession(resumeSession.videoId);
-  }
   const completedParts = mergeUploadedParts(
     initiate.uploadedParts,
     canReuseResumeSession ? resumeSession.completedParts : [],
@@ -587,68 +478,28 @@ async function uploadMultipartFile(args: {
     bytesUploaded += end - start;
   }
 
-  let lastTime = Date.now();
-  let lastLoaded = bytesUploaded;
-  let lastReportedAt = 0;
-  let uploadActive = true;
-  const recentSpeeds: number[] = [];
   const inFlightLoaded = new Map<number, number>();
-
+  const report = createProgressReporter(file.size, bytesUploaded, onProgress);
   const reportProgress = (force = false) => {
-    const now = Date.now();
-    if (!force && now - lastReportedAt < 100) return;
-    lastReportedAt = now;
-
     const inFlightBytes = [...inFlightLoaded.values()].reduce((sum, loaded) => sum + loaded, 0);
-    const totalLoaded = Math.min(file.size, bytesUploaded + inFlightBytes);
-    const percentage = Math.min(100, Math.round((totalLoaded / file.size) * 100));
-    const timeDelta = (now - lastTime) / 1000;
-    const bytesDelta = totalLoaded - lastLoaded;
-    if (timeDelta > 0.1) {
-      const speed = Math.max(0, bytesDelta / timeDelta);
-      recentSpeeds.push(speed);
-      if (recentSpeeds.length > 5) recentSpeeds.shift();
-      lastTime = now;
-      lastLoaded = totalLoaded;
-    }
-    const avgSpeed =
-      recentSpeeds.length > 0
-        ? recentSpeeds.reduce((sum, speed) => sum + speed, 0) / recentSpeeds.length
-        : 0;
-    const remaining = file.size - totalLoaded;
-    const eta = avgSpeed > 0 ? Math.ceil(remaining / avgSpeed) : null;
-    onProgress({
-      progress: percentage,
-      bytesPerSecond: avgSpeed,
-      estimatedSecondsRemaining: eta,
-    });
+    report(bytesUploaded + inFlightBytes, force);
   };
 
   reportProgress(true);
 
   const resumeBase: MultipartUploadResumeSession = {
     videoId,
-    creationIntent: getUploadResumeIntent(creationIntent),
-    fileName: file.name,
-    fileSize: file.size,
-    fileLastModified: file.lastModified,
-    fileFingerprint: fileFingerprint ?? (await buildFileFingerprint(file)),
-    strategy: "multipart",
+    creationIntent,
+    fileFingerprint,
     uploadId: initiate.uploadId,
-    s3Key: initiate.key,
-    partSizeBytes: initiate.partSizeBytes,
-    partCount: initiate.partCount,
     completedParts: mergeUploadedParts(completedParts),
     updatedAt: Date.now(),
   };
 
-  await persistResumeSession(resumeBase);
+  await saveUploadResumeSession(resumeBase);
 
-  const signBatches = chunkArray(pendingPartNumbers, MAX_SIGN_PARTS_BATCH);
   try {
-    for (const signBatch of signBatches) {
-      if (signBatch.length === 0) continue;
-
+    for (const signBatch of chunk(pendingPartNumbers, MAX_SIGN_PARTS_BATCH)) {
       const { parts: signedParts } = await actions.signUploadParts({
         videoId,
         partNumbers: signBatch,
@@ -673,12 +524,12 @@ async function uploadMultipartFile(args: {
             actions,
             signal: workerSignal,
             onProgress: (loaded) => {
-              if (!uploadActive || workerSignal.aborted) return;
+              if (workerSignal.aborted) return;
               inFlightLoaded.set(signedPart.partNumber, Math.min(loaded, blob.size));
               reportProgress();
             },
           });
-          if (!uploadActive || workerSignal.aborted) {
+          if (workerSignal.aborted) {
             throw new Error("Upload cancelled");
           }
 
@@ -687,10 +538,7 @@ async function uploadMultipartFile(args: {
           bytesUploaded += end - start;
           reportProgress(true);
 
-          if (!uploadActive || workerSignal.aborted) {
-            throw new Error("Upload cancelled");
-          }
-          await persistResumeSession({
+          await saveUploadResumeSession({
             ...resumeBase,
             completedParts: mergeUploadedParts(
               [...completedMap.entries()].map(([partNumber, partEtag]) => ({
@@ -704,8 +552,6 @@ async function uploadMultipartFile(args: {
       );
     }
   } catch (error) {
-    uploadActive = false;
-    inFlightLoaded.clear();
     if (error instanceof Error && error.message === "Upload cancelled") {
       throw error;
     }
@@ -718,10 +564,6 @@ async function uploadMultipartFile(args: {
       etag,
     })),
   );
-
-  if (allParts.length !== initiate.partCount) {
-    throw new Error("Multipart upload is missing one or more parts.");
-  }
 
   try {
     await actions.completeMultipartUpload({ videoId, parts: allParts });
@@ -741,11 +583,8 @@ export async function uploadVideoFile(args: {
   onProcessing?: () => void;
   resumeSession?: MultipartUploadResumeSession;
   onResumingChange?: (resuming: boolean) => void;
-  fileFingerprint?: string;
+  fileFingerprint: string;
 }) {
-  if (isFileTooLarge(args.file.size)) {
-    throw new Error(`Video file is too large. Maximum size is ${formatMaxUploadSize()}.`);
-  }
   if (args.signal.aborted) {
     throw new Error("Upload cancelled");
   }

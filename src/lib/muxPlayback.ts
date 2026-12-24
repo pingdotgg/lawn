@@ -12,7 +12,7 @@ export function buildMuxPlaybackHlsUrl(playbackId: string) {
   return url.toString();
 }
 
-export function buildMuxPlaybackPosterUrl(playbackId: string) {
+function buildMuxPlaybackPosterUrl(playbackId: string) {
   return `https://image.mux.com/${playbackId}/thumbnail.jpg?time=0`;
 }
 

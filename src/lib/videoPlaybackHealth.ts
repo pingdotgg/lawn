@@ -32,16 +32,14 @@ export function createVideoPlaybackHealthState(): VideoPlaybackHealthState {
 
 export function resetVideoPlaybackHealthWindow(
   state: VideoPlaybackHealthState,
-  mediaTime: number | null = null,
-  presentedFrames: number | null = null,
+  mediaTime: number,
+  presentedFrames: number,
 ) {
   return {
+    ...state,
     lastMediaTime: mediaTime,
     lastPresentedFrames: presentedFrames,
     frozenSinceMs: null,
-    issueReported: state.issueReported,
-    hasSeenPresentedFrame: state.hasSeenPresentedFrame,
-    monitoringComplete: state.monitoringComplete,
   };
 }
 
@@ -56,7 +54,6 @@ export function markVideoPlaybackIssueReported(state: VideoPlaybackHealthState) 
 export function observeVideoPlayback(
   state: VideoPlaybackHealthState,
   observation: VideoPlaybackObservation,
-  freezeGraceMs = VIDEO_FREEZE_GRACE_MS,
 ) {
   const baseline = {
     lastMediaTime: observation.mediaTime,
@@ -106,7 +103,7 @@ export function observeVideoPlayback(
   const issueDetected =
     !state.issueReported &&
     frozenSinceMs !== null &&
-    observation.nowMs - frozenSinceMs >= freezeGraceMs;
+    observation.nowMs - frozenSinceMs >= VIDEO_FREEZE_GRACE_MS;
 
   return {
     state: {

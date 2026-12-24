@@ -161,7 +161,7 @@ export default function TeamSettingsPage() {
 
   const storageUsed = billing?.storageUsedBytes ?? 0;
   const storageLimit = planConfig.storageLimitBytes;
-  const storagePct = storageLimit > 0 ? Math.min((storageUsed / storageLimit) * 100, 100) : 0;
+  const storagePct = Math.min((storageUsed / storageLimit) * 100, 100);
   const storageBarColor =
     storagePct >= 100 ? "bg-[#dc2626]" : storagePct >= 90 ? "bg-[#ca8a04]" : "bg-[#2d5a2d]";
 
@@ -197,15 +197,13 @@ export default function TeamSettingsPage() {
   };
 
   const handleStartCheckout = async (targetPlan: BillingPlan) => {
-    if (typeof window === "undefined") return;
     setBillingError(null);
     setBillingNotice(null);
     setIsCheckingOutPlan(targetPlan);
 
     try {
-      const settingsPath = canonicalSettingsPath ?? `/dashboard/${team.slug}/settings`;
-      const successUrl = `${window.location.origin}${settingsPath}?billing=success`;
-      const cancelUrl = `${window.location.origin}${settingsPath}?billing=cancel`;
+      const successUrl = `${window.location.origin}${canonicalSettingsPath}?billing=success`;
+      const cancelUrl = `${window.location.origin}${canonicalSettingsPath}?billing=cancel`;
       const session = await createSubscriptionCheckout({
         teamId: team._id,
         plan: targetPlan,
@@ -253,14 +251,12 @@ export default function TeamSettingsPage() {
   };
 
   const handleOpenPortal = async () => {
-    if (typeof window === "undefined") return;
     setBillingError(null);
     setBillingNotice(null);
     setIsOpeningPortal(true);
 
     try {
-      const settingsPath = canonicalSettingsPath ?? `/dashboard/${team.slug}/settings`;
-      const returnUrl = `${window.location.origin}${settingsPath}`;
+      const returnUrl = `${window.location.origin}${canonicalSettingsPath}`;
       const session = await createCustomerPortalSession({
         teamId: team._id,
         returnUrl,
@@ -331,9 +327,7 @@ export default function TeamSettingsPage() {
               </div>
             )}
             <p className="mt-1 font-mono text-sm text-[#888]">
-              {typeof window !== "undefined"
-                ? `${window.location.origin}${teamHomePath(team.slug)}`
-                : teamHomePath(team.slug)}
+              {`${window.location.origin}${teamHomePath(team.slug)}`}
             </p>
           </div>
 

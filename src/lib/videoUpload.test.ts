@@ -2,12 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ConvexError } from "convex/values";
 import type { Id } from "@convex/_generated/dataModel";
-import {
-  createAsyncTaskQueue,
-  createFrameCoalescedPublisher,
-  isProcessingRetryError,
-  startProcessing,
-} from "@/lib/videoUpload";
+import { createAsyncTaskQueue, isProcessingRetryError, startProcessing } from "@/lib/videoUpload";
 
 function deferred() {
   let resolve: () => void = () => undefined;
@@ -62,43 +57,6 @@ test("a failed queued upload releases its slot for the next file", async () => {
 
   await assert.rejects(first, /failed/);
   assert.equal(await second, "uploaded");
-});
-
-test("progress publication coalesces updates and flushes the final value", () => {
-  const published: number[] = [];
-  const scheduledFrames: Array<() => void> = [];
-  const publisher = createFrameCoalescedPublisher(
-    (progress: number) => published.push(progress),
-    (callback) => {
-      let active = true;
-      scheduledFrames.push(() => {
-        if (active) callback();
-      });
-      return () => {
-        active = false;
-      };
-    },
-  );
-
-  publisher.publish(10);
-  publisher.publish(25);
-  assert.deepEqual(published, []);
-  assert.equal(scheduledFrames.length, 1);
-
-  scheduledFrames[0]();
-  assert.deepEqual(published, [25]);
-
-  publisher.publish(60);
-  const supersededFrame = scheduledFrames[1];
-  publisher.flush(100);
-  supersededFrame();
-  assert.deepEqual(published, [25, 100]);
-
-  publisher.publish(50);
-  const cancelledFrame = scheduledFrames[2];
-  publisher.cancel();
-  cancelledFrame();
-  assert.deepEqual(published, [25, 100]);
 });
 
 test("an uploaded file stays retryable unless the server rejects it for good", async () => {

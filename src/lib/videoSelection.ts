@@ -15,14 +15,12 @@ export function toggleSelection<T>(selected: ReadonlySet<T>, id: T) {
 /** Adds every id between the anchor and the target (inclusive) to the selection. */
 export function selectRange<T>(
   orderedIds: readonly T[],
-  anchorId: T | null,
+  anchorId: T,
   targetId: T,
   selected: ReadonlySet<T>,
 ) {
   const targetIndex = orderedIds.indexOf(targetId);
-  const anchorIndex = anchorId === null ? -1 : orderedIds.indexOf(anchorId);
-  if (targetIndex === -1) return new Set(selected);
-  if (anchorIndex === -1) return new Set(selected).add(targetId);
+  const anchorIndex = orderedIds.indexOf(anchorId);
   const start = Math.min(anchorIndex, targetIndex);
   const end = Math.max(anchorIndex, targetIndex);
   return new Set([...selected, ...orderedIds.slice(start, end + 1)]);
@@ -115,15 +113,16 @@ export function useVideoSelection<T>(orderedIds: readonly T[], scope: unknown) {
     () => (state.scope === scope ? pruneSelection(state.selected, existingIds) : EMPTY_SELECTION),
     [existingIds, scope, state.scope, state.selected],
   );
-  const anchor =
-    state.scope === scope && state.anchor !== null && existingIds.has(state.anchor)
-      ? state.anchor
-      : null;
 
   const toggle = (id: T, extendRange: boolean) => {
     setState({
       scope,
-      ...clickSelection(orderedIds, { selected: selectedIds, anchor }, id, extendRange),
+      ...clickSelection(
+        orderedIds,
+        { selected: selectedIds, anchor: state.anchor },
+        id,
+        extendRange,
+      ),
     });
   };
 
