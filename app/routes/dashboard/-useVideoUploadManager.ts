@@ -39,13 +39,6 @@ export interface ManagedUploadItem {
   canRetryProcessing?: boolean;
 }
 
-function createUploadId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return Math.random().toString(36).slice(2);
-}
-
 function isMissingVideoError(error: unknown) {
   return error instanceof ConvexError && error.data === "Video not found";
 }
@@ -58,7 +51,7 @@ function createQueuedUpload(
 ) {
   const tooLarge = isFileTooLarge(file.size);
   return {
-    id: createUploadId(),
+    id: crypto.randomUUID(),
     teamSlug,
     projectId,
     creationIntent,

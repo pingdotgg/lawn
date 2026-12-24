@@ -313,7 +313,6 @@ export const deleteTeamData = internalMutation({
       throw new Error(DELETE_WITH_SUBSCRIPTION_MESSAGE);
     }
 
-    // Delete all team members
     const members = await ctx.db
       .query("teamMembers")
       .withIndex("by_team", (q) => q.eq("teamId", args.teamId))
@@ -322,7 +321,6 @@ export const deleteTeamData = internalMutation({
       await ctx.db.delete(member._id);
     }
 
-    // Delete all invites
     const invites = await ctx.db
       .query("teamInvites")
       .withIndex("by_team", (q) => q.eq("teamId", args.teamId))

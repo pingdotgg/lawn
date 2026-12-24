@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext } from "react";
 import type { Id } from "@convex/_generated/dataModel";
 
 export type DashboardUploadContextValue = {
@@ -11,24 +11,14 @@ export type DashboardUploadContextValue = {
   ) => void;
 };
 
-const DashboardUploadContext = createContext<DashboardUploadContextValue | null>(null);
-
-export function DashboardUploadProvider({
-  value,
-  children,
-}: {
-  value: DashboardUploadContextValue;
-  children: ReactNode;
-}) {
-  return (
-    <DashboardUploadContext.Provider value={value}>{children}</DashboardUploadContext.Provider>
-  );
-}
+export const DashboardUploadContext = createContext<DashboardUploadContextValue | null>(null);
 
 export function useDashboardUploadContext() {
   const value = useContext(DashboardUploadContext);
   if (!value) {
-    throw new Error("useDashboardUploadContext must be used within DashboardUploadProvider");
+    throw new Error(
+      "useDashboardUploadContext must be used within DashboardUploadContext.Provider",
+    );
   }
   return value;
 }

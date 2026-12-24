@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { UploadProgress } from "@/components/upload/UploadProgress";
 import { useVideoUploadManager, type ManagedUploadItem } from "./-useVideoUploadManager";
-import { DashboardUploadProvider } from "@/lib/dashboardUploadContext";
+import { DashboardUploadContext } from "@/lib/dashboardUploadContext";
 import { videoPath, watchPath } from "@/lib/routes";
 import { useHeldWhileLoading } from "@/lib/useHeldWhileLoading";
 import { prewarmVideo } from "./-video.data";
@@ -261,7 +261,9 @@ function DashboardUploadBoundary({
   return (
     <>
       <main className="flex flex-1 flex-col overflow-auto">
-        <DashboardUploadProvider value={uploadCommands}>{children}</DashboardUploadProvider>
+        <DashboardUploadContext.Provider value={uploadCommands}>
+          {children}
+        </DashboardUploadContext.Provider>
       </main>
 
       {isGlobalDragActive && (

@@ -2,7 +2,8 @@ import { ConvexError } from "convex/values";
 import type { FunctionArgs, FunctionReturnType } from "convex/server";
 import type { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
-import { MAX_SIGN_PARTS_BATCH, MULTIPART_UPLOAD_CONCURRENCY } from "@/lib/uploadLimits";
+import { MAX_SIGN_PARTS_BATCH } from "@convex/uploadLimits";
+import { MULTIPART_UPLOAD_CONCURRENCY } from "@/lib/uploadLimits";
 import {
   deleteUploadResumeSession,
   saveUploadResumeSession,
@@ -22,10 +23,6 @@ export type AsyncTaskQueue = {
 };
 
 export function createAsyncTaskQueue(concurrency: number): AsyncTaskQueue {
-  if (!Number.isInteger(concurrency) || concurrency < 1) {
-    throw new RangeError("Upload concurrency must be a positive integer.");
-  }
-
   let activeTasks = 0;
   const pendingTasks: Array<() => void> = [];
 

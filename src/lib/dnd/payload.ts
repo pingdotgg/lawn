@@ -13,7 +13,6 @@ export type DragPayload =
       videoId: Id<"videos">;
       /** Current parent folder of the video (its `projectId`). */
       sourceProjectId: Id<"projects">;
-      teamId: Id<"teams">;
       title: string;
     }
   | {
@@ -21,6 +20,5 @@ export type DragPayload =
       projectId: Id<"projects">;
       /** Current parent folder, or undefined when the folder is at top level. */
       sourceParentId?: Id<"projects">;
-      teamId: Id<"teams">;
       name: string;
     };

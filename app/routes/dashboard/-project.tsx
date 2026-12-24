@@ -71,7 +71,6 @@ import { prewarmVideo } from "./-video.data";
 import { useDashboardUploadContext } from "@/lib/dashboardUploadContext";
 import { useRegisterPaletteCommands, type PaletteCommand } from "@/lib/commandPalette";
 import { DashboardHeader } from "@/components/DashboardHeader";
-import { createRequestEpoch } from "@/lib/requestEpoch";
 import { DashboardSortControl } from "@/components/DashboardSortControl";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { ExpandableTitle } from "@/components/ExpandableTitle";
@@ -168,7 +167,7 @@ function useProjectPresenceViewport(
   }, [rootElement, scopeKey]);
 
   const scheduleSelection = useCallback(() => {
-    if (typeof window === "undefined" || animationFrameRef.current !== null) return;
+    if (animationFrameRef.current !== null) return;
     animationFrameRef.current = window.requestAnimationFrame(() => {
       animationFrameRef.current = null;
       recomputeSelectionRef.current();
@@ -183,7 +182,7 @@ function useProjectPresenceViewport(
   useEffect(() => {
     nearbyVideoIdsRef.current.clear();
 
-    if (!rootElement || !scopeKey || typeof IntersectionObserver === "undefined") {
+    if (!rootElement || !scopeKey) {
       scheduleSelection();
       return;
     }
@@ -466,7 +465,6 @@ export default function ProjectPage({
 
   const [shareToast, setShareToast] = useState<ShareToastState | null>(null);
   const shareToastTimeoutRef = useRef<number | null>(null);
-  const shareRequestEpochRef = useRef(createRequestEpoch());
   const sharePendingRef = useRef(false);
   const [sharePending, setSharePending] = useState(false);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
@@ -511,7 +509,6 @@ export default function ProjectPage({
 
   useEffect(
     () => () => {
-      shareRequestEpochRef.current.invalidate();
       if (shareToastTimeoutRef.current !== null) {
         window.clearTimeout(shareToastTimeoutRef.current);
       }
@@ -648,36 +645,26 @@ export default function ProjectPage({
     sharePendingRef.current = true;
     setSharePending(true);
     setShareToast(null);
-    const requestEpoch = shareRequestEpochRef.current.next();
     const publicWatchPath =
       video.visibility === "public" && video.publicId ? watchPath(video.publicId) : null;
     const path = publicWatchPath ?? videoPath(resolvedTeamSlug, projectId, video._id);
-    const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const url = `${origin}${path}`;
+    const url = `${window.location.origin}${path}`;
     const text = withTitle ? formatLinkWithTitle(video.title, url) : url;
 
-    try {
-      const copied = await copyTextToClipboard(text);
-      if (!shareRequestEpochRef.current.isCurrent(requestEpoch)) return;
-      sharePendingRef.current = false;
-      setSharePending(false);
-      if (!copied) {
-        showShareToast({ tone: "error", message: "Could not copy link", url }, false);
-        return;
-      }
-      showShareToast(
-        {
-          tone: "success",
-          message: `${publicWatchPath ? "Share link" : "Private dashboard link"} copied${withTitle ? " with title" : ""}`,
-        },
-        true,
-      );
-    } catch {
-      if (!shareRequestEpochRef.current.isCurrent(requestEpoch)) return;
-      sharePendingRef.current = false;
-      setSharePending(false);
+    const copied = await copyTextToClipboard(text);
+    sharePendingRef.current = false;
+    setSharePending(false);
+    if (!copied) {
       showShareToast({ tone: "error", message: "Could not copy link", url }, false);
+      return;
     }
+    showShareToast(
+      {
+        tone: "success",
+        message: `${publicWatchPath ? "Share link" : "Private dashboard link"} copied${withTitle ? " with title" : ""}`,
+      },
+      true,
+    );
   };
 
   const paletteCanCreateFolder = Boolean(project) && project?.role !== "viewer";
@@ -807,7 +794,6 @@ export default function ProjectPage({
             // to top level — canDrop rejects them).
             drop: teamId
               ? {
-                  teamId,
                   targetProjectId: undefined,
                   disabled: !canUpload,
                   onDropMove: (payload) => handleDropMove(payload, undefined),
@@ -823,7 +809,6 @@ export default function ProjectPage({
                   // Drop an item onto an ancestor crumb to move it "up" into
                   // that folder.
                   drop: {
-                    teamId,
                     targetProjectId: segment._id,
                     disabled: !canUpload,
                     onDropMove: (payload: DragPayload) => handleDropMove(payload, segment._id),
@@ -892,7 +877,6 @@ export default function ProjectPage({
                   onDelete={canUpload ? handleDeleteFolder : undefined}
                   onMove={canUpload ? (p) => setMoveTarget(p) : undefined}
                   dnd={{
-                    teamId,
                     currentParentId: resolvedProjectId,
                     disabled: !canUpload,
                     onDropMove: handleDropMove,
@@ -940,7 +924,6 @@ export default function ProjectPage({
                       kind: "video",
                       videoId: video._id,
                       sourceProjectId: resolvedProjectId,
-                      teamId,
                       title: video.title,
                     }}
                     onOpen={() =>
@@ -1073,7 +1056,6 @@ export default function ProjectPage({
                     kind: "video",
                     videoId: video._id,
                     sourceProjectId: resolvedProjectId,
-                    teamId,
                     title: video.title,
                   }}
                   onOpen={() =>
@@ -1165,9 +1147,7 @@ export default function ProjectPage({
                       <span className="font-mono text-xs text-[#888]">
                         {formatRelativeTime(video._creationTime)}
                       </span>
-                      {video.uploaderName && (
-                        <span className="text-xs text-[#888]">{video.uploaderName}</span>
-                      )}
+                      <span className="text-xs text-[#888]">{video.uploaderName}</span>
                     </div>
                   </div>
 

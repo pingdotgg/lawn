@@ -4,16 +4,14 @@ import { convexConnectionLinks, seoHead } from "@/lib/seo";
 import InvitePage from "./-invite";
 
 export const Route = createFileRoute("/invite/$token")({
-  head: () => {
-    const head = seoHead({
+  head: () =>
+    seoHead({
       title: "Join team",
       description: "Accept your team invitation on lawn.",
       path: "/invite",
       noIndex: true,
-    });
-
-    return { ...head, links: [...head.links, ...convexConnectionLinks()] };
-  },
+      links: convexConnectionLinks(),
+    }),
   component: InviteRoute,
 });
 

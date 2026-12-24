@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { loadHlsRuntime, selectMuxPlaybackSource, type MuxPlaybackRecovery } from "./muxPlayback";
+import { selectMuxPlaybackSource, type MuxPlaybackRecovery } from "./muxPlayback";
 
 const recovery: MuxPlaybackRecovery = {
   scopeKey: "video-a",
@@ -72,8 +72,4 @@ test("does not expose a source before an authorized query returns a playback ID"
     }),
     null,
   );
-});
-
-test("does not import the HLS browser runtime during SSR", () => {
-  assert.equal(loadHlsRuntime(), null);
 });

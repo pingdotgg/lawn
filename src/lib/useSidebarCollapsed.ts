@@ -7,7 +7,7 @@ let collapsed = false;
 let initialized = false;
 
 function initializeCollapsed() {
-  if (initialized || typeof window === "undefined") return;
+  if (initialized) return;
 
   initialized = true;
   try {
@@ -42,7 +42,7 @@ function handleStorage(event: StorageEvent) {
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (listeners.size === 1 && typeof window !== "undefined") {
+  if (listeners.size === 1) {
     window.addEventListener("storage", handleStorage);
   }
 
@@ -50,9 +50,7 @@ function subscribe(listener: () => void) {
     listeners.delete(listener);
     if (listeners.size === 0) {
       initialized = false;
-      if (typeof window !== "undefined") {
-        window.removeEventListener("storage", handleStorage);
-      }
+      window.removeEventListener("storage", handleStorage);
     }
   };
 }

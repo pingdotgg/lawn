@@ -4,19 +4,14 @@ import { convexConnectionLinks, muxMediaLinks, seoHead } from "@/lib/seo";
 import SharePage from "./-share";
 
 export const Route = createFileRoute("/share/$token")({
-  head: () => {
-    const head = seoHead({
+  head: () =>
+    seoHead({
       title: "Shared video",
       description: "Review this shared video on lawn.",
       path: "/share",
       noIndex: true,
-    });
-
-    return {
-      ...head,
-      links: [...head.links, ...convexConnectionLinks(), ...muxMediaLinks()],
-    };
-  },
+      links: [...convexConnectionLinks(), ...muxMediaLinks()],
+    }),
   component: ShareRoute,
 });
 

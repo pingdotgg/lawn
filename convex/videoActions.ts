@@ -13,13 +13,12 @@ import { action, type ActorActionCtx } from "./functions";
 import { api, internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
 import {
-  buildMuxPlaybackUrl,
-  buildMuxThumbnailUrl,
   createMuxAssetFromInputUrl,
   createPublicPlaybackId,
   deleteMuxAsset,
   getMuxAsset,
 } from "./mux";
+import { buildMuxPlaybackUrl, buildMuxThumbnailUrl } from "./muxUrls";
 import { BUCKET_NAME, getS3Client } from "./s3";
 import {
   abortMultipartUploadSession,

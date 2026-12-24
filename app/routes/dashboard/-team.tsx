@@ -108,7 +108,6 @@ export default function TeamPage() {
   );
   useRegisterPaletteCommands(paletteCommands);
 
-  // Not found state
   if (context === null) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -156,7 +155,6 @@ export default function TeamPage() {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header */}
       <DashboardHeader paths={[{ label: team?.slug ?? "team" }]}>
         <DashboardSortControl value={sort} onChange={setSort} />
         {canCreateProject && (
@@ -167,7 +165,6 @@ export default function TeamPage() {
         )}
       </DashboardHeader>
 
-      {/* Content */}
       <div className="flex-1 overflow-auto p-6">
         {!isLoadingData && !hasActiveSubscription && canAccessBilling && (
           <Card className="mb-6 border-[#1a1a1a]">
@@ -234,12 +231,7 @@ export default function TeamPage() {
                 dnd={
                   teamId
                     ? {
-                        teamId,
                         currentParentId: undefined,
-                        // `folders` is intentionally omitted: the team root only
-                        // renders root folders, so a folder's own descendants are
-                        // never visible here as drop targets. `projects.move`
-                        // still enforces the cycle guard server-side.
                         disabled: !canCreateProject,
                         onDropMove: handleDropMove,
                       }

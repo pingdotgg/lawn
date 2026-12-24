@@ -47,10 +47,6 @@ function isStackInvariantError(error: unknown): boolean {
 type WorkflowStatus = "review" | "rework" | "done";
 type StackReadCtx = Pick<QueryCtx, "db">;
 
-function normalizeWorkflowStatus(status: WorkflowStatus | undefined): WorkflowStatus {
-  return status ?? "review";
-}
-
 function normalizeVersionNumber(video: Doc<"videos">) {
   return video.versionNumber ?? 1;
 }
@@ -409,8 +405,6 @@ export const list = query({
 
         return {
           ...video,
-          uploaderName: video.uploaderName ?? "Unknown",
-          workflowStatus: normalizeWorkflowStatus(video.workflowStatus),
           versionNumber: normalizeVersionNumber(video),
           commentCount: commentPage.length === 201 ? 200 : commentPage.length,
           commentCountIsCapped: commentPage.length === 201,
@@ -428,8 +422,6 @@ export const get = query({
     const { video, membership } = await requireVideoAccess(ctx, ctx.actor, args.videoId);
     return {
       ...video,
-      uploaderName: video.uploaderName ?? "Unknown",
-      workflowStatus: normalizeWorkflowStatus(video.workflowStatus),
       versionNumber: normalizeVersionNumber(video),
       isLatestVersion: video.supersededByVideoId === undefined,
       role: membership.role,
@@ -658,7 +650,7 @@ export const getPublicIdByVideoId = query({
     }
 
     const video = await ctx.db.get(normalizedVideoId);
-    if (!video || video.visibility !== "public" || !video.publicId) {
+    if (!video || video.visibility !== "public") {
       return null;
     }
 

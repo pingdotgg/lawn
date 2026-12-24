@@ -1,5 +1,3 @@
-"use client";
-
 import {
   useRef,
   useEffect,
@@ -673,7 +671,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       resumeTimeOnSourceChangeRef.current =
         currentSourceTime > 0 ? currentSourceTime : resumeTimeOnSourceChangeRef.current;
 
-      // Clean up any previous HLS instance.
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -694,7 +691,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
       if (isHlsSource(src)) {
         const hlsRuntime = await loadHlsRuntime();
-        if (!hlsRuntime || cancelled) return;
+        if (cancelled) return;
         const { default: Hls } = hlsRuntime;
 
         if (Hls.isSupported()) {

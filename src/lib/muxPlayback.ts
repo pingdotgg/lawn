@@ -1,3 +1,5 @@
+import { buildMuxPlaybackUrl, buildMuxThumbnailUrl } from "../../convex/muxUrls";
+
 export type MuxPlaybackRecovery = {
   scopeKey: string;
   playbackId: string;
@@ -5,16 +7,6 @@ export type MuxPlaybackRecovery = {
   posterUrl: string;
   revision: number;
 };
-
-export function buildMuxPlaybackHlsUrl(playbackId: string) {
-  const url = new URL(`https://stream.mux.com/${playbackId}.m3u8`);
-  url.searchParams.set("max_resolution", "720p");
-  return url.toString();
-}
-
-function buildMuxPlaybackPosterUrl(playbackId: string) {
-  return `https://image.mux.com/${playbackId}/thumbnail.jpg?time=0`;
-}
 
 export function selectMuxPlaybackSource({
   scopeKey,
@@ -36,8 +28,8 @@ export function selectMuxPlaybackSource({
   }
 
   return {
-    url: buildMuxPlaybackHlsUrl(playbackId),
-    posterUrl: buildMuxPlaybackPosterUrl(playbackId),
+    url: buildMuxPlaybackUrl(playbackId),
+    posterUrl: buildMuxThumbnailUrl(playbackId),
     revision: 0,
   };
 }
@@ -46,11 +38,10 @@ const prefetchedPlaybackIds = new Set<string>();
 let hlsRuntimePromise: Promise<typeof import("hls.js")> | null = null;
 
 export function prefetchMuxPlaybackManifest(playbackId: string) {
-  if (typeof window === "undefined") return;
   if (prefetchedPlaybackIds.has(playbackId)) return;
   prefetchedPlaybackIds.add(playbackId);
 
-  const url = buildMuxPlaybackHlsUrl(playbackId);
+  const url = buildMuxPlaybackUrl(playbackId);
   fetch(url, {
     method: "GET",
     mode: "cors",
@@ -63,7 +54,6 @@ export function prefetchMuxPlaybackManifest(playbackId: string) {
 }
 
 export function loadHlsRuntime() {
-  if (typeof window === "undefined") return null;
   if (hlsRuntimePromise) return hlsRuntimePromise;
 
   hlsRuntimePromise = import("hls.js").catch((error) => {
@@ -74,7 +64,7 @@ export function loadHlsRuntime() {
 }
 
 export function prefetchHlsRuntime() {
-  loadHlsRuntime()?.catch(() => {
+  loadHlsRuntime().catch(() => {
     // Best effort only; if this fails, the player will lazy-load on demand.
   });
 }

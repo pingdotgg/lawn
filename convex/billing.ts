@@ -14,19 +14,16 @@ import {
   getTeamSubscriptionState,
   hasActiveTeamSubscriptionStatus,
   isLiveStripeSubscriptionStatus,
+  PLAN_RANK,
   resolvePlanFromStripePriceId,
   selectTeamSubscription,
+  TEAM_TRIAL_DAYS,
   type TeamPlan,
 } from "./billingHelpers";
 
 const stripeClient = new StripeSubscriptions(components.stripe, {});
 const stripe = new Stripe(stripeClient.apiKey);
-const TEAM_TRIAL_DAYS = 7;
 const MANAGE_BILLING_OWNER_ONLY = "Only team owners can manage billing.";
-const PLAN_RANK = {
-  basic: 0,
-  pro: 1,
-} as const satisfies Record<TeamPlan, number>;
 
 const teamPlanValidator = v.union(v.literal("basic"), v.literal("pro"));
 async function requireOwnedTeam(ctx: ActionCtx, teamId: Id<"teams">, message: string) {

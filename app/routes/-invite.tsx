@@ -1,4 +1,4 @@
-import { useMutation } from "convex/react";
+import { useMutation, useQuery } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useState } from "react";
@@ -9,7 +9,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { AlertCircle, Users, Mail, Check } from "lucide-react";
 import { teamHomePath } from "@/lib/routes";
-import { useInviteData } from "./-invite.data";
 
 export default function InvitePage() {
   const params = useParams({ strict: false });
@@ -17,7 +16,7 @@ export default function InvitePage() {
   const token = params.token as string;
   const { user, isLoaded } = useUser();
 
-  const { invite } = useInviteData({ token });
+  const invite = useQuery(api.teams.getInviteByToken, { token });
   const acceptInvite = useMutation(api.teams.acceptInvite);
 
   const [isAccepting, setIsAccepting] = useState(false);
@@ -65,7 +64,6 @@ export default function InvitePage() {
     );
   }
 
-  // User not signed in
   if (!user) {
     return (
       <StatusCard
@@ -100,7 +98,6 @@ export default function InvitePage() {
     );
   }
 
-  // User signed in but with different email
   if (user.primaryEmailAddress?.emailAddress !== invite.email) {
     return (
       <StatusCard
@@ -131,7 +128,6 @@ export default function InvitePage() {
     );
   }
 
-  // User signed in with correct email
   return (
     <StatusCard
       icon={<Users className="h-6 w-6 text-[#888]" />}

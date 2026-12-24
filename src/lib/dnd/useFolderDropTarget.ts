@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { dropTargetForElements } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import type { Id } from "@convex/_generated/dataModel";
-import { collectDescendantIds, type FolderNode } from "@/lib/folderTree";
 import type { DragPayload } from "./payload";
 
 type UseFolderDropTargetArgs = {
@@ -10,38 +9,18 @@ type UseFolderDropTargetArgs = {
    * folder; `undefined` means "top level" (only folders can be dropped there).
    */
   targetProjectId?: Id<"projects">;
-  /** Team of this target, for the cross-team affordance check. */
-  teamId: Id<"teams">;
   /** When true, this element is not a drop target at all (e.g. viewers). */
   disabled?: boolean;
-  /**
-   * The team's flat folder list, used to reject dropping a folder into one of
-   * its own descendants (mirrors the server cycle guard). Optional — when a
-   * target can never receive a folder payload it can be omitted.
-   */
-  folders?: readonly FolderNode[];
   /** Called with the source payload when a legal drop completes on this target. */
   onMove: (payload: DragPayload) => void;
 };
 
-type CanDropContext = {
-  targetProjectId?: Id<"projects">;
-  teamId: Id<"teams">;
-  /** Resolves the dragged folder's descendant set (incl. itself), memoized. */
-  descendantsOf: (folderId: Id<"projects">) => Set<Id<"projects">>;
-};
-
 /**
  * Decides whether `payload` may be dropped on this target. Mirrors the server
- * guards so illegal targets show the red reject state instead of accepting then
- * erroring. The server mutations remain the source of truth.
+ * guards so illegal targets ignore the drag instead of accepting then erroring.
+ * The server mutations remain the source of truth.
  */
-function computeCanDrop(payload: DragPayload, ctx: CanDropContext): boolean {
-  const { targetProjectId, teamId } = ctx;
-
-  // Cross-team is never reachable in the UI, but guard anyway for affordance.
-  if (payload.teamId !== teamId) return false;
-
+function computeCanDrop(payload: DragPayload, targetProjectId?: Id<"projects">): boolean {
   if (payload.kind === "video") {
     // Videos always need a folder — top level (no targetProjectId) is illegal.
     if (!targetProjectId) return false;
@@ -50,13 +29,12 @@ function computeCanDrop(payload: DragPayload, ctx: CanDropContext): boolean {
     return true;
   }
 
-  // Folder payload.
   // Dropping a folder onto "top level": legal unless it's already at top level.
   if (!targetProjectId) {
     return payload.sourceParentId !== undefined;
   }
-  // Can't drop a folder into itself or one of its own descendants.
-  if (ctx.descendantsOf(payload.projectId).has(targetProjectId)) return false;
+  // Can't drop a folder into itself.
+  if (payload.projectId === targetProjectId) return false;
   // Same parent is a no-op: don't highlight.
   if (payload.sourceParentId === targetProjectId) return false;
   return true;
@@ -64,53 +42,34 @@ function computeCanDrop(payload: DragPayload, ctx: CanDropContext): boolean {
 
 /**
  * Registers the returned `ref` element as a drop target for internal video /
- * folder drags. Returns `isDraggedOver` (an internal drag is currently over
- * this element) and `canDropHere` (that drag is a legal drop) so the caller can
- * render the green accept vs. red reject affordance.
+ * folder drags. Returns `isDraggedOver` (a drag that may legally drop here is
+ * over this element) so the caller can render the accept affordance.
  */
 export function useFolderDropTarget<T extends HTMLElement>(args: UseFolderDropTargetArgs) {
-  const { targetProjectId, teamId, disabled, folders, onMove } = args;
+  const { targetProjectId, disabled, onMove } = args;
   const ref = useRef<T | null>(null);
   const [isDraggedOver, setIsDraggedOver] = useState(false);
-  const [canDropHere, setCanDropHere] = useState(false);
 
   // Latest values for the imperative callbacks without re-registering each render.
-  const stateRef = useRef({ targetProjectId, teamId, folders, onMove });
-  stateRef.current = { targetProjectId, teamId, folders, onMove };
+  const stateRef = useRef({ targetProjectId, onMove });
+  stateRef.current = { targetProjectId, onMove };
 
   useEffect(() => {
     const element = ref.current;
     if (!element || disabled) return;
 
-    // Recompute descendants on each canDrop call (cheap for these small folder
-    // lists) so the guard always reflects the latest folder tree — it changes as
-    // items are moved, so caching across drags would go stale.
-    const ctx = (): CanDropContext => ({
-      targetProjectId: stateRef.current.targetProjectId,
-      teamId: stateRef.current.teamId,
-      descendantsOf: (folderId) => collectDescendantIds(folderId, stateRef.current.folders ?? []),
-    });
-
     return dropTargetForElements({
       element,
-      canDrop: ({ source }) => computeCanDrop(source.data as DragPayload, ctx()),
-      onDragEnter: ({ source }) => {
-        setIsDraggedOver(true);
-        setCanDropHere(computeCanDrop(source.data as DragPayload, ctx()));
-      },
-      onDragLeave: () => {
-        setIsDraggedOver(false);
-        setCanDropHere(false);
-      },
+      canDrop: ({ source }) =>
+        computeCanDrop(source.data as DragPayload, stateRef.current.targetProjectId),
+      onDragEnter: () => setIsDraggedOver(true),
+      onDragLeave: () => setIsDraggedOver(false),
       onDrop: ({ source }) => {
         setIsDraggedOver(false);
-        setCanDropHere(false);
-        const payload = source.data as DragPayload;
-        if (!computeCanDrop(payload, ctx())) return;
-        stateRef.current.onMove(payload);
+        stateRef.current.onMove(source.data as DragPayload);
       },
     });
   }, [disabled]);
 
-  return { ref, isDraggedOver, canDropHere };
+  return { ref, isDraggedOver };
 }

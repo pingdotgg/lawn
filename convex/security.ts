@@ -55,10 +55,6 @@ async function derivePasswordHashBytes(password: string, salt: Uint8Array, itera
 }
 
 export async function hashPassword(password: string): Promise<string> {
-  if (password.length === 0) {
-    throw new Error("Password cannot be empty");
-  }
-
   const salt = crypto.getRandomValues(new Uint8Array(PASSWORD_SALT_BYTES));
   const hash = await derivePasswordHashBytes(password, salt, PASSWORD_ITERATIONS);
   return `${PASSWORD_HASH_VERSION}$${PASSWORD_ITERATIONS}$${bytesToHex(salt)}$${bytesToHex(hash)}`;

@@ -3,10 +3,6 @@ export function createRequestEpoch() {
 
   return {
     current: () => epoch,
-    next: () => {
-      epoch += 1;
-      return epoch;
-    },
     invalidate: () => {
       epoch += 1;
     },

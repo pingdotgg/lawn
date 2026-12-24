@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
@@ -441,7 +439,6 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
 
         <Separator />
 
-        {/* Restricted links */}
         <div className="space-y-3">
           <div>
             <h3 className="text-sm font-bold text-[#1a1a1a]">Restricted links</h3>

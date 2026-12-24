@@ -1,7 +1,6 @@
 const LAST_TEAM_STORAGE_KEY = "lawn:last-team-slug";
 
 export function readLastTeamSlug() {
-  if (typeof window === "undefined") return undefined;
   try {
     return window.localStorage.getItem(LAST_TEAM_STORAGE_KEY) ?? undefined;
   } catch {
@@ -10,7 +9,6 @@ export function readLastTeamSlug() {
 }
 
 export function writeLastTeamSlug(slug: string) {
-  if (typeof window === "undefined") return;
   try {
     window.localStorage.setItem(LAST_TEAM_STORAGE_KEY, slug);
   } catch {

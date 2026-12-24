@@ -12,18 +12,12 @@ if (!convexUrl) {
 
 const convex = new ConvexReactClient(convexUrl);
 
-export function ConvexClientProvider({ children }: { children: ReactNode }) {
-  return (
-    <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-      {children}
-    </ConvexProviderWithClerk>
-  );
-}
-
 export function ClerkConvexProvider({ children }: { children: ReactNode }) {
   return (
     <ClerkClientProvider>
-      <ConvexClientProvider>{children}</ConvexClientProvider>
+      <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
+        {children}
+      </ConvexProviderWithClerk>
     </ClerkClientProvider>
   );
 }

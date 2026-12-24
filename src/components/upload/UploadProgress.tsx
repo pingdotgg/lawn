@@ -1,5 +1,3 @@
-"use client";
-
 import { Progress } from "@/components/ui/progress";
 import { formatBytes } from "@/lib/utils";
 import { X, CheckCircle, AlertCircle, Loader2 } from "lucide-react";

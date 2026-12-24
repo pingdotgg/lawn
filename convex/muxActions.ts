@@ -4,7 +4,8 @@ import { v } from "convex/values";
 import { internalAction, ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
-import { buildMuxThumbnailUrl, getMuxAsset, verifyMuxWebhookSignature } from "./mux";
+import { getMuxAsset, verifyMuxWebhookSignature } from "./mux";
+import { buildMuxThumbnailUrl } from "./muxUrls";
 
 type MuxData = {
   id?: string;

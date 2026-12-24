@@ -1,3 +1,5 @@
+import type { ComponentProps } from "react";
+
 const SITE_URL = "https://lawn.video";
 const DEFAULT_OG_IMAGE = "/og/default.png";
 
@@ -7,6 +9,7 @@ type SeoOptions = {
   path: string;
   ogImage?: string;
   noIndex?: boolean;
+  links?: ComponentProps<"link">[];
 };
 
 export function muxMediaLinks() {
@@ -46,6 +49,7 @@ export function seoHead({
   path,
   ogImage = DEFAULT_OG_IMAGE,
   noIndex = false,
+  links = [],
 }: SeoOptions) {
   const fullTitle = title.toLowerCase().includes("lawn") ? title : `${title} | lawn`;
   const url = `${SITE_URL}${path}`;
@@ -71,7 +75,5 @@ export function seoHead({
     meta.push({ name: "robots", content: "noindex,nofollow" });
   }
 
-  const links = [{ rel: "canonical", href: url }];
-
-  return { meta, links };
+  return { meta, links: [{ rel: "canonical", href: url }, ...links] };
 }

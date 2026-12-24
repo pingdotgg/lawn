@@ -14,7 +14,6 @@ import { useRoutePrewarmIntent } from "@/lib/useRoutePrewarmIntent";
 import { prewarmProject } from "../../../app/routes/dashboard/-project.data";
 import { useDraggableCard } from "@/lib/dnd/useDraggableCard";
 import { useFolderDropTarget } from "@/lib/dnd/useFolderDropTarget";
-import type { FolderNode } from "@/lib/folderTree";
 import type { DragPayload } from "@/lib/dnd/payload";
 import { ExpandableTitle } from "@/components/ExpandableTitle";
 
@@ -52,11 +51,8 @@ type ProjectCardProps = {
   onMove?: (project: { _id: Id<"projects">; name: string }) => void;
   /** Drag-and-drop wiring. Omit to render a plain (non-draggable) card. */
   dnd?: {
-    teamId: Id<"teams">;
     /** This folder's own parent (undefined when it sits at the team root). */
     currentParentId?: Id<"projects">;
-    /** The team's flat folder list, for the folder-into-descendant guard. */
-    folders?: readonly FolderNode[];
     /** Disable both dragging and dropping (e.g. viewers). */
     disabled?: boolean;
     /** Perform the move when a legal drop lands on this folder card. */
@@ -89,19 +85,12 @@ export function ProjectCard({
       kind: "folder",
       projectId: project._id,
       sourceParentId: dnd?.currentParentId,
-      teamId: dnd?.teamId as Id<"teams">,
       name: project.name,
     },
   });
-  const {
-    ref: dropRef,
-    isDraggedOver,
-    canDropHere,
-  } = useFolderDropTarget<HTMLDivElement>({
+  const { ref: dropRef, isDraggedOver } = useFolderDropTarget<HTMLDivElement>({
     disabled: dndDisabled,
     targetProjectId: project._id,
-    teamId: dnd?.teamId as Id<"teams">,
-    folders: dnd?.folders,
     onMove: (payload) => dnd?.onDropMove(payload, project._id),
   });
 
@@ -116,8 +105,7 @@ export function ProjectCard({
       className={cn(
         "group relative cursor-pointer transition-colors hover:bg-[#e8e8e0]",
         isDragging && "border-dashed opacity-50",
-        isDraggedOver && canDropHere && "border-[#2d5a2d] bg-[#2d5a2d]/10",
-        isDraggedOver && !canDropHere && "[cursor:no-drop] border-[#dc2626]",
+        isDraggedOver && "border-[#2d5a2d] bg-[#2d5a2d]/10",
       )}
       onClick={onOpen}
       {...prewarmIntentHandlers}

@@ -454,7 +454,6 @@ export default function VideoPage() {
   });
   const { watchers } = useVideoPresence({
     videoId: resolvedVideoId,
-    enabled: Boolean(resolvedVideoId),
   });
 
   useEffect(() => {
@@ -974,7 +973,6 @@ export default function VideoPage() {
 
   return (
     <VideoEditorLayout theaterMode={theaterMode}>
-      {/* Header */}
       <DashboardHeader
         paths={[
           {
@@ -1303,7 +1301,6 @@ export default function VideoPage() {
           </div>
           <div className="flex-1 overflow-hidden">
             <CommentList
-              videoId={resolvedVideoId}
               comments={commentsThreaded}
               onTimestampClick={handleTimestampClick}
               highlightedCommentId={highlightedCommentId}
@@ -1314,7 +1311,6 @@ export default function VideoPage() {
             <CommentInput
               videoId={resolvedVideoId}
               timestampSeconds={currentTime}
-              showTimestamp
               variant="seamless"
             />
           </div>
@@ -1356,7 +1352,6 @@ export default function VideoPage() {
           </div>
           <div className="flex-1 overflow-hidden">
             <CommentList
-              videoId={resolvedVideoId}
               comments={commentsThreaded}
               onTimestampClick={(time) => {
                 handleTimestampClick(time);
@@ -1370,7 +1365,6 @@ export default function VideoPage() {
             <CommentInput
               videoId={resolvedVideoId}
               timestampSeconds={currentTime}
-              showTimestamp
               variant="seamless"
             />
           </div>

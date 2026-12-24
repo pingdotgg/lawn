@@ -3,12 +3,18 @@ import { ConvexError } from "convex/values";
 import { components } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
 import { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
+import { GIBIBYTE } from "./uploadLimits";
 
 export type TeamPlan = "basic" | "pro";
 
-const GIBIBYTE = 1024 ** 3;
+export const TEAM_TRIAL_DAYS = 7;
 
-const TEAM_PLAN_STORAGE_LIMIT_BYTES: Record<TeamPlan, number> = {
+export const PLAN_RANK = {
+  basic: 0,
+  pro: 1,
+} as const satisfies Record<TeamPlan, number>;
+
+export const TEAM_PLAN_STORAGE_LIMIT_BYTES: Record<TeamPlan, number> = {
   basic: 100 * GIBIBYTE,
   pro: 1024 * GIBIBYTE,
 };

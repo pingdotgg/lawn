@@ -1,5 +1,12 @@
 import { useAction, useConvex, useMutation } from "convex/react";
 import { api } from "@convex/_generated/api";
+import {
+  PLAN_RANK,
+  TEAM_PLAN_STORAGE_LIMIT_BYTES,
+  TEAM_TRIAL_DAYS,
+  type TeamPlan,
+} from "@convex/billingHelpers";
+import { GIBIBYTE } from "@convex/uploadLimits";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -14,39 +21,12 @@ import { prewarmTeam } from "./-team.data";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { useRegisterPaletteCommands, type PaletteCommand } from "@/lib/commandPalette";
 
-type BillingPlan = "basic" | "pro";
+const TEBIBYTE = 1024 * GIBIBYTE;
 
-const GIBIBYTE = 1024 ** 3;
-const TEBIBYTE = 1024 ** 4;
-const TEAM_TRIAL_DAYS = 7;
-
-const BILLING_PLANS: Record<
-  BillingPlan,
-  {
-    label: string;
-    monthlyPriceUsd: number;
-    storageLimitBytes: number;
-    seats: string;
-  }
-> = {
-  basic: {
-    label: "Basic",
-    monthlyPriceUsd: 5,
-    storageLimitBytes: 100 * GIBIBYTE,
-    seats: "Unlimited",
-  },
-  pro: {
-    label: "Pro",
-    monthlyPriceUsd: 25,
-    storageLimitBytes: TEBIBYTE,
-    seats: "Unlimited",
-  },
+const BILLING_PLANS: Record<TeamPlan, { label: string; monthlyPriceUsd: number }> = {
+  basic: { label: "Basic", monthlyPriceUsd: 5 },
+  pro: { label: "Pro", monthlyPriceUsd: 25 },
 };
-
-const PLAN_RANK = {
-  basic: 0,
-  pro: 1,
-} as const satisfies Record<BillingPlan, number>;
 
 function formatBytes(bytes: number): string {
   if (bytes >= TEBIBYTE) return `${(bytes / TEBIBYTE).toFixed(1)} TB`;
@@ -76,8 +56,8 @@ export default function TeamSettingsPage() {
   const [isEditingName, setIsEditingName] = useState(false);
   const [editedName, setEditedName] = useState("");
   const [memberDialogOpen, setMemberDialogOpen] = useState(false);
-  const [isCheckingOutPlan, setIsCheckingOutPlan] = useState<BillingPlan | null>(null);
-  const [isChangingPlan, setIsChangingPlan] = useState<BillingPlan | null>(null);
+  const [isCheckingOutPlan, setIsCheckingOutPlan] = useState<TeamPlan | null>(null);
+  const [isChangingPlan, setIsChangingPlan] = useState<TeamPlan | null>(null);
   const [isOpeningPortal, setIsOpeningPortal] = useState(false);
   const [billingError, setBillingError] = useState<string | null>(null);
   const [billingNotice, setBillingNotice] = useState<string | null>(null);
@@ -150,17 +130,16 @@ export default function TeamSettingsPage() {
   const isOwner = team.role === "owner";
   const isAdmin = team.role === "owner" || team.role === "admin";
   const plan = billing?.plan ?? team.plan;
-  const planConfig = BILLING_PLANS[plan];
   const hasActiveSubscription = billing?.hasActiveSubscription ?? false;
   const subscriptionStatus = billing?.subscriptionStatus ?? "not_subscribed";
   const isTrialing = subscriptionStatus === "trialing";
   const hasPortalAccess = isOwner && Boolean(billing?.stripeCustomerId);
-  const currentPlanLabel = hasActiveSubscription ? planConfig.label : "Unpaid";
+  const currentPlanLabel = hasActiveSubscription ? BILLING_PLANS[plan].label : "Unpaid";
   const liveSubscriptionCount = billing?.liveSubscriptionCount ?? 0;
   const canDeleteTeam = isOwner && liveSubscriptionCount === 0;
 
   const storageUsed = billing?.storageUsedBytes ?? 0;
-  const storageLimit = planConfig.storageLimitBytes;
+  const storageLimit = TEAM_PLAN_STORAGE_LIMIT_BYTES[plan];
   const storagePct = Math.min((storageUsed / storageLimit) * 100, 100);
   const storageBarColor =
     storagePct >= 100 ? "bg-[#dc2626]" : storagePct >= 90 ? "bg-[#ca8a04]" : "bg-[#2d5a2d]";
@@ -196,7 +175,7 @@ export default function TeamSettingsPage() {
     }
   };
 
-  const handleStartCheckout = async (targetPlan: BillingPlan) => {
+  const handleStartCheckout = async (targetPlan: TeamPlan) => {
     setBillingError(null);
     setBillingNotice(null);
     setIsCheckingOutPlan(targetPlan);
@@ -224,7 +203,7 @@ export default function TeamSettingsPage() {
     }
   };
 
-  const handleChangePlan = async (targetPlan: BillingPlan) => {
+  const handleChangePlan = async (targetPlan: TeamPlan) => {
     const targetConfig = BILLING_PLANS[targetPlan];
     const confirmed = confirm(
       `Upgrade ${team.name} to ${targetConfig.label} for $${targetConfig.monthlyPriceUsd}/month? Stripe will prorate the current billing period.`,
@@ -287,7 +266,6 @@ export default function TeamSettingsPage() {
 
       <div className="flex-1 overflow-auto">
         <div className="mx-auto max-w-5xl px-6 py-8 lg:px-8">
-          {/* ── Hero: Team name + URL ── */}
           <div className="mb-8">
             {isEditingName ? (
               <div className="flex items-center gap-3">
@@ -331,7 +309,6 @@ export default function TeamSettingsPage() {
             </p>
           </div>
 
-          {/* ── Stats strip ── */}
           <div className="mb-8 grid grid-cols-1 gap-4 border-t-2 border-b-2 border-[#1a1a1a] py-5 sm:grid-cols-3 sm:gap-6 lg:gap-12">
             <div>
               <p className="mb-1 text-[10px] tracking-[0.2em] text-[#888] uppercase">Plan</p>
@@ -369,20 +346,18 @@ export default function TeamSettingsPage() {
             </div>
             <div>
               <p className="mb-1 text-[10px] tracking-[0.2em] text-[#888] uppercase">Seats</p>
-              <p className="text-xl font-black text-[#1a1a1a]">{planConfig.seats}</p>
+              <p className="text-xl font-black text-[#1a1a1a]">Unlimited</p>
             </div>
           </div>
 
-          {/* ── Two-column: Plans + Members ── */}
           <div className="grid grid-cols-1 gap-8 lg:grid-cols-5 lg:gap-12">
-            {/* Plans column */}
             <div id="billing" className="scroll-mt-6 lg:col-span-3">
               <h2 className="mb-4 text-[10px] font-bold tracking-[0.2em] text-[#888] uppercase">
                 Plans
               </h2>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                {(Object.keys(BILLING_PLANS) as BillingPlan[]).map((planId) => {
+                {(Object.keys(BILLING_PLANS) as TeamPlan[]).map((planId) => {
                   const config = BILLING_PLANS[planId];
                   const isCurrentPlan = planId === plan && hasActiveSubscription;
                   const isUpgradePlan =
@@ -417,8 +392,8 @@ export default function TeamSettingsPage() {
                       <div
                         className={`mt-3 space-y-0.5 text-sm ${isCurrentPlan ? "text-[#c8e0c8]" : "text-[#888]"}`}
                       >
-                        <p>{config.seats} seats</p>
-                        <p>{formatBytes(config.storageLimitBytes)} storage</p>
+                        <p>Unlimited seats</p>
+                        <p>{formatBytes(TEAM_PLAN_STORAGE_LIMIT_BYTES[planId])} storage</p>
                       </div>
                       {isOwner && !hasActiveSubscription && (
                         <Button
@@ -485,7 +460,6 @@ export default function TeamSettingsPage() {
               )}
             </div>
 
-            {/* Members column */}
             <div id="members" className="scroll-mt-6 lg:col-span-2">
               <div className="mb-4 flex items-center justify-between">
                 <h2 className="text-[10px] font-bold tracking-[0.2em] text-[#888] uppercase">
@@ -529,7 +503,6 @@ export default function TeamSettingsPage() {
             </div>
           </div>
 
-          {/* ── Danger zone ── */}
           {isOwner && (
             <div className="mt-16 flex items-center justify-between border-t-2 border-[#dc2626]/30 pt-6">
               <div>

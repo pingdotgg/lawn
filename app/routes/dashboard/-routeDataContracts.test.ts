@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Id } from "@convex/_generated/dataModel";
-import { threadComments } from "./-video.data";
+import { toThreadedComments } from "@convex/commentThreads";
 import { getProjectThumbnailUrl, selectProjectPresenceVideoIds } from "./-project";
 
 test("video comments are threaded with stable timeline and reply ordering", () => {
@@ -12,7 +12,7 @@ test("video comments are threaded with stable timeline and reply ordering", () =
     { _id: "parent-earlier", timestampSeconds: 1, _creationTime: 6 },
   ];
 
-  assert.deepEqual(threadComments(comments), [
+  assert.deepEqual(toThreadedComments(comments), [
     { ...comments[3], replies: [] },
     { ...comments[1], replies: [comments[2], comments[0]] },
   ]);

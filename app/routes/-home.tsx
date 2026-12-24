@@ -38,7 +38,7 @@ export default function Homepage() {
           </a>
           <Link
             to="/compare/frameio"
-            className={`hidden underline-offset-4 hover:underline sm:block`}
+            className="hidden underline-offset-4 hover:underline sm:block"
           >
             Compare
           </Link>
@@ -60,7 +60,6 @@ export default function Homepage() {
         <div className="pointer-events-none absolute inset-0 bg-black/10" />
 
         <div className="relative z-10 mx-auto w-full max-w-7xl">
-          {/* Massive Title with Brutalist Depth */}
           <h1
             className="ml-[-0.5vw] text-[25vw] leading-[0.75] font-black tracking-tighter sm:text-[22vw]"
             style={{
@@ -71,7 +70,6 @@ export default function Homepage() {
           </h1>
 
           <div className="mt-20 flex flex-col gap-12 md:mt-24 lg:flex-row lg:items-end lg:justify-between">
-            {/* Highly Creative Contrast Subheadline Blocks (Stickers) */}
             <div className="flex max-w-full flex-col items-start gap-4 md:gap-6">
               <div className="max-w-full origin-bottom-left -rotate-2 border-2 border-[#1a1a1a] bg-[#f0f0e8] px-5 py-3 text-[#1a1a1a] shadow-[6px_6px_0px_0px_var(--shadow-color)] md:px-8 md:py-4 md:shadow-[8px_8px_0px_0px_var(--shadow-color)]">
                 <p className="text-2xl leading-tight font-black tracking-tight uppercase sm:text-3xl md:text-4xl md:leading-none">
@@ -339,7 +337,6 @@ export default function Homepage() {
 
       <MarketingFooter />
 
-      {/* JSON-LD Structured Data */}
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
