@@ -482,6 +482,7 @@ export default function VideoPage() {
     if (resolvedVideoId) {
       setTitleEdit((edit) => (edit?.videoId === resolvedVideoId ? edit : null));
     }
+    setRetryFailedProcessingError(null);
     setSourcePreference(null);
     setFailedOriginalVideoId(null);
     setOriginalPlaybackIssue(null);
@@ -855,7 +856,7 @@ export default function VideoPage() {
     if (!titleEdit || !title) return;
     try {
       await updateVideo({ videoId: titleEdit.videoId, title });
-      setTitleEdit(null);
+      setTitleEdit((edit) => (edit?.videoId === titleEdit.videoId ? null : edit));
     } catch (error) {
       console.error("Failed to update title:", error);
     }

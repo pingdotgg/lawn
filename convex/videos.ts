@@ -172,13 +172,17 @@ async function rewireStackBeforeDelete(ctx: MutationCtx, video: Doc<"videos">) {
 
 // Storage and Mux calls are slow, and the video can move on meanwhile. An action therefore reports
 // back with the upload (`s3Key`) or the processing attempt (from `claimProcessing`) it worked on.
-const uploadProof = { s3Key: v.optional(v.string()), attempt: v.optional(v.number()) };
+// `s3Key: null` means there was no upload yet. An action from before this proof existed sends neither.
+const uploadProof = {
+  s3Key: v.optional(v.union(v.string(), v.null())),
+  attempt: v.optional(v.number()),
+};
 
-function stillOwnsVideo(video: Doc<"videos">, proof: { s3Key?: string; attempt?: number }) {
+function stillOwnsVideo(video: Doc<"videos">, proof: { s3Key?: string | null; attempt?: number }) {
   const startingMux = video.status === "processing" && !video.muxAssetId;
   if (proof.attempt !== undefined) return startingMux && video.uploadUpdatedAt === proof.attempt;
   if (proof.s3Key !== undefined) {
-    return video.status === "uploading" && video.s3Key === proof.s3Key;
+    return video.status === "uploading" && (video.s3Key ?? null) === proof.s3Key;
   }
   return video.status === "uploading" || startingMux;
 }

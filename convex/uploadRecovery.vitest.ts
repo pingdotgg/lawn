@@ -6,6 +6,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { runAgentCommand } from "./agentCommands";
+import { getVideoStorageBytes } from "./billingHelpers";
 import schema from "./schema";
 
 const FILE_SIZE = 1_000;
@@ -250,8 +251,10 @@ test("uploading the same file again never resets a video that has it", async () 
   }
 
   // The other client finishes while this one is still being given a URL.
+  storedBytes = null;
   const { t, videoId, read } = await seedUpload();
   getSignedUrl.mockImplementationOnce(async () => {
+    storedBytes = FILE_SIZE;
     await t.action(api.videoActions.markUploadComplete, { videoId });
     return "https://storage.example/other";
   });
@@ -418,4 +421,40 @@ test("the CLI can complete an upload again after losing the reply", async () => 
   expect(await complete()).toMatchObject({ ok: true });
   expect(await read()).toMatchObject({ status: "processing", muxAssetId: "asset" });
   vi.unstubAllEnvs();
+});
+
+test("a cancel sent before the upload started cannot remove a later upload", async () => {
+  const { t, videoId, read, patch } = await seedUpload();
+  await t.mutation(internal.videos.finalizeAbandonedUpload, {
+    videoId,
+    s3Key: null,
+    uploadError: "Upload cancelled.",
+  });
+  expect((await read())?.s3Key).toBe("videos/cut.mp4");
+
+  await patch({ status: "processing", uploadUpdatedAt: Date.now() });
+  await t.mutation(internal.videos.finalizeAbandonedUpload, {
+    videoId,
+    s3Key: null,
+    uploadError: "Upload cancelled.",
+  });
+  expect(await read()).toMatchObject({ status: "processing", s3Key: "videos/cut.mp4" });
+});
+
+test("a small file that is already stored is not uploaded again", async () => {
+  const { t, videoId } = await seedUpload();
+  const upload = await t.action(api.videoActions.initiateVideoUpload, {
+    videoId,
+    filename: "cut.mp4",
+    fileSize: FILE_SIZE,
+    contentType: "video/mp4",
+  });
+  expect(upload).toEqual({ strategy: "already_uploaded", key: "videos/cut.mp4" });
+});
+
+test("a failed video counts towards storage while its file is kept", async () => {
+  const { read, patch } = await seedUpload("failed");
+  expect(getVideoStorageBytes((await read())!)).toBe(FILE_SIZE);
+  await patch({ s3Key: undefined });
+  expect(getVideoStorageBytes((await read())!)).toBe(0);
 });
