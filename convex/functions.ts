@@ -52,6 +52,18 @@ triggers.register("videos", async (ctx, change) => {
   await syncVideoEntry(ctx, change.id, change.newDoc);
 });
 
+// Covers every way a video can go: one video, a version, a folder or a whole team.
+triggers.register("videos", async (ctx, change) => {
+  if (change.operation !== "delete") return;
+  const { s3Key, s3MultipartUploadId, muxAssetId } = change.oldDoc;
+  if (!s3Key && !muxAssetId) return;
+  await ctx.scheduler.runAfter(0, internal.videoActions.deleteStoredMedia, {
+    s3Key,
+    s3MultipartUploadId,
+    muxAssetId,
+  });
+});
+
 // --- Public builders --------------------------------------------------------
 //
 // Authentication happens here, once, at the entry point. Handlers receive the
