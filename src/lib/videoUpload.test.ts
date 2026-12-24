@@ -1,6 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { createAsyncTaskQueue, createFrameCoalescedPublisher } from "@/lib/videoUpload";
+import { ConvexError } from "convex/values";
+import type { Id } from "@convex/_generated/dataModel";
+import {
+  createAsyncTaskQueue,
+  createFrameCoalescedPublisher,
+  isProcessingRetryError,
+  startProcessing,
+} from "@/lib/videoUpload";
 
 function deferred() {
   let resolve: () => void = () => undefined;
@@ -92,4 +99,19 @@ test("progress publication coalesces updates and flushes the final value", () =>
   publisher.cancel();
   cancelledFrame();
   assert.deepEqual(published, [25, 100]);
+});
+
+test("an uploaded file stays retryable unless the server rejects it for good", async () => {
+  const videoId = "video" as Id<"videos">;
+  const failWith = (error: unknown) =>
+    startProcessing(async () => {
+      throw error;
+    }, videoId).catch((caught: unknown) => caught);
+
+  // What production sends for any plain server error.
+  assert.ok(isProcessingRetryError(await failWith(new Error("[Request ID: 1] Server Error"))));
+  assert.ok(
+    isProcessingRetryError(await failWith(new Error("Connection lost while action was in flight"))),
+  );
+  assert.ok(!isProcessingRetryError(await failWith(new ConvexError("Unsupported video format."))));
 });

@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { paginationOptsValidator } from "convex/server";
 import { internalQuery, MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./functions";
@@ -1205,7 +1205,7 @@ export const assertVideoUploadAllowed = internalQuery({
   handler: async (ctx, args) => {
     const video = await ctx.db.get(args.videoId);
     if (!video) {
-      throw new Error("Video not found");
+      throw new ConvexError("Video not found");
     }
 
     const project = await ctx.db.get(video.projectId);

@@ -143,7 +143,7 @@ export async function requireVideoAccess(
 
   const video = await ctx.db.get(videoId);
   if (!video) {
-    throw new Error("Video not found");
+    throw new ConvexError("Video not found");
   }
 
   const project = await ctx.db.get(video.projectId);
