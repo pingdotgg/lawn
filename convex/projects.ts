@@ -23,7 +23,7 @@ const MOVE_SUBTREE_SCAN_LIMIT = 2000;
 
 // Documents deleted per subtree-delete batch. Each invocation follows one
 // root-to-leaf branch and never materializes the whole subtree.
-const DELETE_BATCH_DOCS = 500;
+export const DELETE_BATCH_DOCS = 500;
 const DELETE_BRANCH_WALK_LIMIT = 1000;
 
 // --- helpers ---------------------------------------------------------------
@@ -150,6 +150,21 @@ async function folderCounts(ctx: QueryCtx, project: Doc<"projects">) {
   };
 }
 
+async function listFolders(
+  ctx: QueryCtx,
+  teamId: Id<"teams">,
+  parentId: Id<"projects"> | undefined,
+) {
+  const folders = await ctx.db
+    .query("projects")
+    .withIndex("by_team_and_parent", (q) => q.eq("teamId", teamId).eq("parentId", parentId))
+    .collect();
+
+  return await Promise.all(
+    folders.map(async (folder) => ({ ...folder, ...(await folderCounts(ctx, folder)) })),
+  );
+}
+
 // --- mutations / queries ---------------------------------------------------
 
 export const create = mutation({
@@ -183,32 +198,15 @@ export const create = mutation({
   },
 });
 
-/**
- * Lists one level of folders: the children of `parentId`, or — when `parentId`
- * is omitted — the team's root folders. Each result carries direct video and
- * subfolder counts.
- */
+/** A team's root folders, each with direct video and subfolder counts. */
 export const list = query({
   args: {
     teamId: v.id("teams"),
-    parentId: v.optional(v.id("projects")),
   },
   handler: async (ctx, args) => {
     await requireTeamAccess(ctx, ctx.actor, args.teamId);
 
-    const projects = await ctx.db
-      .query("projects")
-      .withIndex("by_team_and_parent", (q) =>
-        q.eq("teamId", args.teamId).eq("parentId", args.parentId),
-      )
-      .collect();
-
-    return await Promise.all(
-      projects.map(async (project) => ({
-        ...project,
-        ...(await folderCounts(ctx, project)),
-      })),
-    );
+    return await listFolders(ctx, args.teamId, undefined);
   },
 });
 
@@ -221,20 +219,7 @@ export const listChildren = query({
   args: { projectId: v.id("projects") },
   handler: async (ctx, args) => {
     const { project } = await requireProjectAccess(ctx, ctx.actor, args.projectId);
-
-    const children = await ctx.db
-      .query("projects")
-      .withIndex("by_team_and_parent", (q) =>
-        q.eq("teamId", project.teamId).eq("parentId", project._id),
-      )
-      .collect();
-
-    return await Promise.all(
-      children.map(async (child) => ({
-        ...child,
-        ...(await folderCounts(ctx, child)),
-      })),
-    );
+    return await listFolders(ctx, project.teamId, project._id);
   },
 });
 
@@ -258,7 +243,6 @@ export const listForMove = query({
     return projects
       .map((project) => ({
         _id: project._id,
-        name: project.name,
         parentId: project.parentId,
         path: buildFolderPath(byId, project),
       }))
@@ -314,12 +298,9 @@ export const listUploadTargets = query({
 
         return projects.map((project) => ({
           projectId: project._id,
-          projectName: project.name,
           projectPath: buildFolderPath(byId, project),
-          teamId: team._id,
           teamName: team.name,
           teamSlug: team.slug,
-          role: membership.role,
         }));
       }),
     );
@@ -390,30 +371,18 @@ export const move = mutation({
         throw new Error("Can't move a folder to a different team");
       }
 
-      // Reject moving into one of the folder's own descendants before doing
-      // the wider subtree-height scan.
-      let current: Doc<"projects"> | null = newParent;
-      let steps = 0;
-      while (current && steps <= ANCESTOR_WALK_LIMIT) {
-        if (current._id === args.projectId) {
-          throw new Error("Can't move a folder into its own subfolder");
-        }
-        if (!current.parentId) break;
-        current = await ctx.db.get(current.parentId);
-        steps++;
-      }
-
-      const [currentDepth, newParentDepth] = await Promise.all([
+      const [ancestors, newParentAncestors] = await Promise.all([
         collectAncestors(ctx, project),
         collectAncestors(ctx, newParent),
       ]);
-      const currentDepthLength = currentDepth.length;
-      const newParentDepthLength = newParentDepth.length;
-      const newDepth = newParentDepthLength + 1;
+      if (newParentAncestors.some((ancestor) => ancestor._id === args.projectId)) {
+        throw new Error("Can't move a folder into its own subfolder");
+      }
+      const newDepth = newParentAncestors.length + 1;
       if (newDepth > MAX_FOLDER_DEPTH) {
         throw new Error(`Folders can only be nested ${MAX_FOLDER_DEPTH} levels deep`);
       }
-      if (newDepth > currentDepthLength) {
+      if (newDepth > ancestors.length) {
         await assertSubtreeFitsDepth(ctx, project, newDepth);
       }
     }

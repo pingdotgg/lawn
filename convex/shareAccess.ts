@@ -3,11 +3,11 @@ import { Doc, Id } from "./_generated/dataModel";
 import { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { internal } from "./_generated/api";
-import { generateUniqueToken } from "./security";
+import { generateOpaqueToken } from "./security";
 
 type ReadCtx = QueryCtx | MutationCtx;
 
-export const SHARE_ACCESS_GRANT_TTL_MS = 24 * 60 * 60 * 1000;
+const SHARE_ACCESS_GRANT_TTL_MS = 24 * 60 * 60 * 1000;
 const EXPIRED_GRANT_SWEEP_BATCH_SIZE = 200;
 
 export async function findShareLinkByToken(ctx: ReadCtx, token: string) {
@@ -17,48 +17,14 @@ export async function findShareLinkByToken(ctx: ReadCtx, token: string) {
     .unique();
 }
 
-export async function cleanupExpiredShareAccessGrantsForLink(
-  ctx: MutationCtx,
-  shareLinkId: Id<"shareLinks">,
-) {
-  const grants = await ctx.db
-    .query("shareAccessGrants")
-    .withIndex("by_share_link", (q) => q.eq("shareLinkId", shareLinkId))
-    .take(EXPIRED_GRANT_SWEEP_BATCH_SIZE);
-
-  const now = Date.now();
-  for (const grant of grants) {
-    if (grant.expiresAt <= now) {
-      await ctx.db.delete(grant._id);
-    }
-  }
-}
-
-export async function issueShareAccessGrant(
-  ctx: MutationCtx,
-  shareLinkId: Id<"shareLinks">,
-  ttlMs = SHARE_ACCESS_GRANT_TTL_MS,
-) {
-  // Expired grants are reaped by a periodic cron (sweepExpiredShareAccessGrants)
-  // and when a share link is deleted (deleteShareAccessGrantsForLink), so we
-  // don't scan + delete on every single access grant issuance.
-
-  const token = await generateUniqueToken(
-    40,
-    async (candidate) =>
-      (await ctx.db
-        .query("shareAccessGrants")
-        .withIndex("by_token", (q) => q.eq("token", candidate))
-        .unique()) !== null,
-    5,
-  );
-
+export async function issueShareAccessGrant(ctx: MutationCtx, shareLinkId: Id<"shareLinks">) {
+  const token = generateOpaqueToken(40);
   const now = Date.now();
   await ctx.db.insert("shareAccessGrants", {
     shareLinkId,
     token,
     createdAt: now,
-    expiresAt: now + ttlMs,
+    expiresAt: now + SHARE_ACCESS_GRANT_TTL_MS,
   });
 
   return token;

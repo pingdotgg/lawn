@@ -50,7 +50,6 @@ export default defineSchema({
     expiresAt: v.number(),
   })
     .index("by_team", ["teamId"])
-    .index("by_email", ["email"])
     .index("by_token", ["token"])
     .index("by_team_and_email", ["teamId", "email"]),
 
@@ -58,9 +57,7 @@ export default defineSchema({
     teamId: v.id("teams"),
     name: v.string(),
     description: v.optional(v.string()),
-    // Self-reference for nested folders. undefined/missing == top-level (a root
-    // folder). Existing rows have no parentId, so they are already roots and no
-    // backfill is needed.
+    // Self-reference for nested folders. Missing means top-level (a root folder).
     parentId: v.optional(v.id("projects")),
   })
     // Kept: team-wide flat listing (storage usage, team deletion).
@@ -81,13 +78,14 @@ export default defineSchema({
     // version switcher is hidden. Unset/true means viewers can browse versions.
     // Kept consistent across every version in a stack (see setPublicVersionBrowsing).
     allowPublicVersionBrowsing: v.optional(v.boolean()),
-    // Mux video references
+    // Deprecated: nothing writes muxUploadId or muxAssetStatus, but stored rows still hold them.
     muxUploadId: v.optional(v.string()),
-    muxAssetId: v.optional(v.string()),
-    muxPlaybackId: v.optional(v.string()),
     muxAssetStatus: v.optional(
       v.union(v.literal("preparing"), v.literal("ready"), v.literal("errored")),
     ),
+    // Mux video references
+    muxAssetId: v.optional(v.string()),
+    muxPlaybackId: v.optional(v.string()),
     // Deprecated: older deployments stored this on videos. Keep it optional
     // until those rows have been migrated; active presence uses component rooms.
     presenceRoomToken: v.optional(v.string()),
@@ -110,10 +108,9 @@ export default defineSchema({
       v.literal("failed"),
     ),
     workflowStatus: v.union(v.literal("review"), v.literal("rework"), v.literal("done")),
-    // Existing rows are implicit v1 videos. These fields are materialized when
-    // the first additional version is created, so no backfill is required.
-    // versionStackId is an opaque stable identity and can keep referencing a
-    // deleted original v1 row.
+    // Missing version fields mean v1: they are set when a second version is
+    // created. versionStackId is a stable identity and can point at a deleted
+    // original v1 row.
     versionStackId: v.optional(v.id("videos")),
     versionNumber: v.optional(v.number()),
     supersededByVideoId: v.optional(v.id("videos")),
@@ -128,17 +125,9 @@ export default defineSchema({
     .index("by_version_stack_id_and_version_number", ["versionStackId", "versionNumber"])
     .index("by_superseded_by_video_id", ["supersededByVideoId"])
     .index("by_public_id", ["publicId"])
-    .index("by_mux_upload_id", ["muxUploadId"])
     .index("by_mux_asset_id", ["muxAssetId"])
-    .index("by_mux_playback_id", ["muxPlaybackId"])
     .index("by_status_and_upload_updated_at", ["status", "uploadUpdatedAt"])
     .index("by_status_and_mux_last_polled_at", ["status", "muxLastPolledAt"]),
-
-  cronLocks: defineTable({
-    name: v.string(),
-    owner: v.string(),
-    expiresAt: v.number(),
-  }).index("by_name", ["name"]),
 
   comments: defineTable({
     videoId: v.id("videos"),

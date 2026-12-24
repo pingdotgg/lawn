@@ -43,7 +43,7 @@ async function seedPublicStack() {
     return { teamId, projectId, v1 };
   });
 
-  // v2 becomes the stack head. insertVersionRecord starts it at status
+  // v2 becomes the stack head. createVersionRecord starts it at status
   // "uploading" and inherits the head's "public" visibility.
   const { videoId: v2 } = await t.run((ctx) =>
     createVersionRecord(ctx, {

@@ -3,49 +3,17 @@ const PASSWORD_HASH_VERSION = "pbkdf2_sha256_v1";
 const PASSWORD_SALT_BYTES = 16;
 const PASSWORD_KEY_BYTES = 32;
 const PASSWORD_ITERATIONS = 210_000;
-const textEncoder = new TextEncoder();
-
-function randomIndex(limit: number): number {
-  if (limit <= 0 || limit > 256) {
-    throw new Error("randomIndex limit must be between 1 and 256");
-  }
-
-  const max = Math.floor(256 / limit) * limit;
-  const bytes = new Uint8Array(16);
-
-  while (true) {
-    crypto.getRandomValues(bytes);
-    for (const byte of bytes) {
-      if (byte < max) return byte % limit;
-    }
-  }
-}
+export const textEncoder = new TextEncoder();
 
 export function generateOpaqueToken(length: number): string {
-  if (!Number.isInteger(length) || length <= 0) {
-    throw new Error("Token length must be a positive integer");
-  }
-
+  // Bytes at or above the last multiple of the alphabet size would favor its first characters.
+  const limit = 256 - (256 % BASE62_ALPHABET.length);
   let result = "";
-  for (let i = 0; i < length; i += 1) {
-    result += BASE62_ALPHABET[randomIndex(BASE62_ALPHABET.length)];
+  while (result.length < length) {
+    const [byte] = crypto.getRandomValues(new Uint8Array(1));
+    if (byte < limit) result += BASE62_ALPHABET[byte % BASE62_ALPHABET.length];
   }
   return result;
-}
-
-export async function generateUniqueToken(
-  length: number,
-  exists: (token: string) => Promise<boolean>,
-  maxAttempts = 5,
-) {
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const token = generateOpaqueToken(length);
-    if (!(await exists(token))) {
-      return token;
-    }
-  }
-
-  throw new Error("Could not generate a unique token");
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -54,24 +22,10 @@ function bytesToHex(bytes: Uint8Array): string {
     .join("");
 }
 
-function hexToBytes(hex: string): Uint8Array {
-  if (hex.length % 2 !== 0) {
-    throw new Error("Invalid hex input");
-  }
+const hexToBytes = (hex: string) =>
+  Uint8Array.from(hex.match(/../g) ?? [], (byte) => Number.parseInt(byte, 16));
 
-  const bytes = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < bytes.length; i += 1) {
-    const offset = i * 2;
-    const value = Number.parseInt(hex.slice(offset, offset + 2), 16);
-    if (!Number.isFinite(value)) {
-      throw new Error("Invalid hex input");
-    }
-    bytes[i] = value;
-  }
-  return bytes;
-}
-
-function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean {
+export function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean {
   if (left.length !== right.length) {
     return false;
   }
@@ -118,10 +72,6 @@ export async function verifyPassword(password: string, encodedHash: string): Pro
     }
 
     const iterations = Number.parseInt(iterationsRaw, 10);
-    if (!Number.isInteger(iterations) || iterations <= 0) {
-      return false;
-    }
-
     const salt = hexToBytes(saltHex);
     const storedHash = hexToBytes(hashHex);
     const derivedHash = await derivePasswordHashBytes(password, salt, iterations);

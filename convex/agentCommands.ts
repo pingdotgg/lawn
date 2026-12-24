@@ -1,10 +1,12 @@
 import { ConvexError } from "convex/values";
+import type { FunctionReturnType } from "convex/server";
 import { z } from "zod";
 import { internal } from "./_generated/api";
-import type { Id, TableNames } from "./_generated/dataModel";
+import type { Doc, Id, TableNames } from "./_generated/dataModel";
 import type { ActionCtx } from "./_generated/server";
 import type { AgentAccess } from "./auth";
 import { configuredSiteOrigin, destructiveAgentCommandsAllowed, siteOrigin } from "./deployment";
+import { UPLOAD_CONTENT_TYPES } from "./uploadLimits";
 
 // The one command layer behind both front doors: the CLI API
 // (POST /api/agents/v1/<command>) and the hosted MCP server (/mcp).
@@ -77,14 +79,6 @@ const confirm = z
       "This is permanent. Ask the user for an explicit yes, then pass confirm: true (--yes in the CLI).",
   })
   .describe("Must be true. Set it only after the user explicitly said yes to this exact deletion.");
-
-const UPLOAD_CONTENT_TYPES = [
-  "video/mp4",
-  "video/x-m4v",
-  "video/quicktime",
-  "video/webm",
-  "video/x-matroska",
-] as const;
 
 // --- Output pieces ----------------------------------------------------------
 
@@ -266,17 +260,7 @@ async function requirePendingUpload(
 
 // What the CLI needs to send the bytes, and nothing else: storage keys and
 // multipart upload ids stay on the server.
-function uploadPlan(
-  upload:
-    | { strategy: "single"; url: string }
-    | {
-        strategy: "multipart";
-        partSizeBytes: number;
-        partCount: number;
-        uploadedParts: { partNumber: number; etag: string }[];
-      }
-    | { strategy: "already_uploaded" },
-) {
+function uploadPlan(upload: FunctionReturnType<typeof internal.agentActions.initiateVideoUpload>) {
   switch (upload.strategy) {
     case "single":
       return { strategy: upload.strategy, url: upload.url };
@@ -1020,16 +1004,7 @@ export const commands: Record<string, AgentCommand> = {
 
 function shapeFolder(
   teamSlug: string,
-  folder: {
-    _id: Id<"projects">;
-    name: string;
-    description?: string;
-    videoCount: number;
-    videoCountIsCapped: boolean;
-    subfolderCount: number;
-    subfolderCountIsCapped: boolean;
-    lastUploadedAt?: number;
-  },
+  folder: FunctionReturnType<typeof internal.agentApi.projectsList>[number],
 ) {
   return {
     id: folder._id,
@@ -1043,26 +1018,7 @@ function shapeFolder(
 }
 
 // Never the storage key, Mux ids or upload internals: only what a reviewer sees.
-function shapeVideo(
-  teamSlug: string,
-  video: {
-    _id: Id<"videos">;
-    _creationTime: number;
-    projectId: Id<"projects">;
-    title: string;
-    description?: string;
-    status: string;
-    workflowStatus: string;
-    visibility: "public" | "private";
-    publicId: string;
-    versionNumber: number;
-    uploaderName: string;
-    duration?: number;
-    fileSize?: number;
-    contentType?: string;
-    uploadError?: string;
-  },
-) {
+function shapeVideo(teamSlug: string, video: Doc<"videos">) {
   return {
     id: video._id,
     title: video.title,
@@ -1113,13 +1069,12 @@ const READ_ONLY_MESSAGE =
   "This connection is read-only. Reconnect and choose full access to make changes.";
 const PREVIEW_MESSAGE = "Destructive commands are turned off on preview deployments.";
 const GENERIC_MESSAGE = "lawn could not complete this request.";
-const NOT_CONFIGURED_MESSAGE = "Agent access is not set up on this deployment yet.";
+export const NOT_CONFIGURED_MESSAGE = "Agent access is not set up on this deployment yet.";
 
 function inputMessage(error: z.ZodError) {
   const issue = error.issues[0];
-  const path = issue?.path.join(".");
-  const message = issue?.message ?? "check the command's inputs";
-  return `Invalid arguments${path ? ` (${path})` : ""}: ${message.replace(/\.$/, "")}.`;
+  const path = issue.path.join(".");
+  return `Invalid arguments${path ? ` (${path})` : ""}: ${issue.message.replace(/\.$/, "")}.`;
 }
 
 /**

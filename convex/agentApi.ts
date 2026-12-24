@@ -13,8 +13,6 @@ import * as workspace from "./workspace";
 // handler, same role and billing checks, but the actor comes from the agent
 // connection instead of a browser session. Anything not listed here cannot be
 // called by an agent. Billing and team membership are deliberately absent.
-//
-// Only convex/agentCommands.ts calls these. Mutations name their audit entry.
 
 // --- Read -------------------------------------------------------------------
 
@@ -27,12 +25,10 @@ export const projectsList = agentTwinQuery(projects.list);
 export const projectsListChildren = agentTwinQuery(projects.listChildren);
 export const projectsListForMove = agentTwinQuery(projects.listForMove);
 export const projectsBreadcrumb = agentTwinQuery(projects.breadcrumb);
-export const projectsGet = agentTwinQuery(projects.get);
 
 export const videosList = agentTwinQuery(videos.list);
 export const videosGet = agentTwinQuery(videos.get);
 export const videosListVersions = agentTwinQuery(videos.listVersions);
-export const videosGetVideoForPlayback = agentTwinQuery(videos.getVideoForPlayback);
 
 export const commentsGetThreaded = agentTwinQuery(comments.getThreaded);
 export const shareLinksList = agentTwinQuery(shareLinks.list);

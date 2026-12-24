@@ -3,9 +3,10 @@ import { internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { httpAction, type ActionCtx } from "./_generated/server";
 import type { AgentAccess } from "./auth";
+import { oauthCallbackUrl } from "./agentAuth";
 import { noStore, readJson, readText, withinRateLimit } from "./agentHttp";
 import { agentApiOrigin, configuredSiteOrigin } from "./deployment";
-import { generateSecret, hashSecret } from "./security";
+import { constantTimeEqual, generateSecret, hashSecret, textEncoder } from "./security";
 
 // OAuth 2.1 for the hosted MCP server: dynamic client registration, the
 // authorization code flow with S256 PKCE, and rotating refresh tokens. lawn is
@@ -31,25 +32,17 @@ const cors = {
   "access-control-allow-methods": "GET, POST, OPTIONS",
 };
 
-const reply = (body: unknown, status = 200) =>
-  Response.json(body, { status, headers: { ...cors, ...noStore, pragma: "no-cache" } });
+const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  Response.json(body, { status, headers: { ...cors, ...noStore, pragma: "no-cache", ...headers } });
 const oauthError = (error: string, status = 400) => reply({ error }, status);
 
 // With the same headers as every other response here, so a browser client
 // sees the 429 itself and not an opaque cross-origin failure.
 const tooManyRequests = () =>
-  Response.json(
-    { error: "temporarily_unavailable" },
-    {
-      status: 429,
-      headers: {
-        ...cors,
-        ...noStore,
-        "retry-after": "60",
-        "access-control-expose-headers": "Retry-After",
-      },
-    },
-  );
+  reply({ error: "temporarily_unavailable" }, 429, {
+    "retry-after": "60",
+    "access-control-expose-headers": "Retry-After",
+  });
 
 export const preflight = httpAction(async () => new Response(null, { status: 204, headers: cors }));
 
@@ -174,14 +167,6 @@ function redirectTo(location: string) {
   });
 }
 
-function callbackUrl(redirectUri: string, state: string, error: string) {
-  const destination = new URL(redirectUri);
-  if (state) destination.searchParams.set("state", state);
-  destination.searchParams.set("iss", agentApiOrigin());
-  destination.searchParams.set("error", error);
-  return destination.href;
-}
-
 /** Validates the request, parks it as a pending grant, and sends the browser to the approval page. */
 export const authorize = httpAction(async (ctx, request) => {
   if (!(await withinRateLimit(ctx, "oauthAuthorize"))) return tooManyRequests();
@@ -207,7 +192,7 @@ export const authorize = httpAction(async (ctx, request) => {
   const state = params.get("state") ?? "";
   if (state.length > 2048) return oauthError("invalid_request");
 
-  const reject = (error: string) => redirectTo(callbackUrl(redirectUri, state, error));
+  const reject = (error: string) => redirectTo(oauthCallbackUrl({ redirectUri, state }, { error }));
   const invalid = invalidParams(params);
   if (invalid) return reject(invalid);
   if (params.get("response_type") !== "code") return reject("unsupported_response_type");
@@ -260,15 +245,6 @@ function clientCredentials(request: Request, params: URLSearchParams) {
   }
 }
 
-function equalHashes(a: string, b: string) {
-  if (a.length !== b.length) return false;
-  let difference = 0;
-  for (let index = 0; index < a.length; index += 1) {
-    difference |= a.charCodeAt(index) ^ b.charCodeAt(index);
-  }
-  return difference === 0;
-}
-
 type FormRequest =
   | { ok: false; response: Response }
   | { ok: true; params: URLSearchParams; client: Doc<"agentClients"> };
@@ -295,13 +271,7 @@ async function authenticatedForm(ctx: ActionCtx, request: Request): Promise<Form
   const refuseClient = () => ({
     ok: false as const,
     response: request.headers.has("authorization")
-      ? Response.json(
-          { error: "invalid_client" },
-          {
-            status: 401,
-            headers: { ...cors, ...noStore, "www-authenticate": 'Basic realm="lawn"' },
-          },
-        )
+      ? reply({ error: "invalid_client" }, 401, { "www-authenticate": 'Basic realm="lawn"' })
       : oauthError("invalid_client"),
   });
 
@@ -311,16 +281,15 @@ async function authenticatedForm(ctx: ActionCtx, request: Request): Promise<Form
   if (!client || client.method !== credentials.method) return refuseClient();
   if (client.method !== "none") {
     const presented = credentials.secret ? await hashSecret(credentials.secret) : null;
-    if (!client.secretHash || !presented || !equalHashes(client.secretHash, presented)) {
+    if (
+      !client.secretHash ||
+      !presented ||
+      !constantTimeEqual(textEncoder.encode(client.secretHash), textEncoder.encode(presented))
+    ) {
       return refuseClient();
     }
   }
   return { ok: true, params, client };
-}
-
-async function pkceChallenge(verifier: string) {
-  // S256: base64url(SHA-256(verifier)), the same encoding as stored hashes.
-  return await hashSecret(verifier);
 }
 
 export const token = httpAction(async (ctx, request) => {
@@ -360,7 +329,8 @@ export const token = httpAction(async (ctx, request) => {
         oauth: {
           clientId: client._id,
           redirectUri: params.get("redirect_uri") ?? undefined,
-          challenge: await pkceChallenge(verifier),
+          // S256: base64url(SHA-256(verifier)), the same encoding as stored hashes.
+          challenge: await hashSecret(verifier),
           refreshHash: tokens.refreshHash,
           accessExpiresAt: tokens.accessExpiresAt,
         },

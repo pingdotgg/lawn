@@ -1,18 +1,6 @@
 import { v } from "convex/values";
 import { query } from "./functions";
-import { Doc } from "./_generated/dataModel";
-
-function buildCanonicalPath(input: { teamSlug: string; projectId?: string; videoId?: string }) {
-  if (input.videoId && input.projectId) {
-    return `/dashboard/${input.teamSlug}/${input.projectId}/${input.videoId}`;
-  }
-
-  if (input.projectId) {
-    return `/dashboard/${input.teamSlug}/${input.projectId}`;
-  }
-
-  return `/dashboard/${input.teamSlug}`;
-}
+import { findMembership, findTeamBySlug } from "./auth";
 
 export const resolveContext = query({
   args: {
@@ -30,61 +18,31 @@ export const resolveContext = query({
       return null;
     }
 
-    let team: Doc<"teams"> | null = null;
-    let project: Doc<"projects"> | null = null;
-    let video: Doc<"videos"> | null = null;
+    const video = videoId ? await ctx.db.get(videoId) : null;
+    if (videoId && !video) return null;
 
-    if (videoId) {
-      video = await ctx.db.get(videoId);
-      if (!video) return null;
+    const canonicalProjectId = video?.projectId ?? projectId;
+    const project = canonicalProjectId ? await ctx.db.get(canonicalProjectId) : null;
+    if (canonicalProjectId && !project) return null;
 
-      project = await ctx.db.get(video.projectId);
-      if (!project) return null;
+    const team = project
+      ? await ctx.db.get(project.teamId)
+      : args.teamSlug
+        ? await findTeamBySlug(ctx, args.teamSlug)
+        : null;
+    if (!team) return null;
 
-      team = await ctx.db.get(project.teamId);
-      if (!team) return null;
-    } else if (projectId) {
-      project = await ctx.db.get(projectId);
-      if (!project) return null;
-
-      team = await ctx.db.get(project.teamId);
-      if (!team) return null;
-    } else if (args.teamSlug) {
-      const teamSlug = args.teamSlug;
-      team = await ctx.db
-        .query("teams")
-        .withIndex("by_slug", (q) => q.eq("slug", teamSlug))
-        .unique();
-      if (!team) return null;
-    } else {
-      return null;
-    }
-
-    const membership = await ctx.db
-      .query("teamMembers")
-      .withIndex("by_team_and_user", (q) =>
-        q.eq("teamId", team._id).eq("userClerkId", actor.userId),
-      )
-      .unique();
-
+    const membership = await findMembership(ctx, team._id, actor.userId);
     if (!membership) return null;
 
-    const canonicalProjectId = project?._id;
-    const canonicalVideoId = video?._id;
-    const canonicalPath = buildCanonicalPath({
-      teamSlug: team.slug,
-      projectId: canonicalProjectId,
-      videoId: canonicalVideoId,
-    });
+    // An empty team slug is still a path segment, so only drop missing ids.
+    const canonicalPath = ["/dashboard", team.slug, project?._id, video?._id]
+      .filter((part) => part !== undefined)
+      .join("/");
 
     const sameTeamSlug = args.teamSlug === undefined || args.teamSlug === team.slug;
-    const sameProjectId = args.projectId === undefined || args.projectId === canonicalProjectId;
-    const sameVideoId = args.videoId === undefined || args.videoId === canonicalVideoId;
-
-    const sameProjectVideoChain =
-      args.videoId === undefined ||
-      args.projectId === undefined ||
-      args.projectId === canonicalProjectId;
+    const sameProjectId = args.projectId === undefined || args.projectId === project?._id;
+    const sameVideoId = args.videoId === undefined || args.videoId === video?._id;
 
     return {
       team: {
@@ -94,7 +52,7 @@ export const resolveContext = query({
       project: project ?? undefined,
       video: video ?? undefined,
       canonicalPath,
-      isCanonical: sameTeamSlug && sameProjectId && sameVideoId && sameProjectVideoChain,
+      isCanonical: sameTeamSlug && sameProjectId && sameVideoId,
     };
   },
 });

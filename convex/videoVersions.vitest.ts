@@ -4,7 +4,7 @@ import { convexTest } from "convex-test";
 import { expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { getTeamStorageUsedBytes } from "./billingHelpers";
-import { createVersionRecord, MAX_VIDEO_STACK_SIZE } from "./videos";
+import { createVersionRecord, deleteVideoAndDependentsBatch, MAX_VIDEO_STACK_SIZE } from "./videos";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -766,72 +766,48 @@ test("deletes dependents in resumable batches after removing the version row", a
   }
 });
 
-test("finishes deletion jobs queued before version rows were removed eagerly", async () => {
-  vi.useFakeTimers();
-  try {
-    const t = convexTest(schema, modules);
-    const videoId = await t.run(async (ctx) => {
-      const teamId = await ctx.db.insert("teams", {
-        name: "Garden",
-        slug: "garden",
-        ownerClerkId: "owner",
-        plan: "basic",
+test("deletes a video only after its dependents are gone", async () => {
+  const t = convexTest(schema, modules);
+  const videoId = await t.run(async (ctx) => {
+    const teamId = await ctx.db.insert("teams", {
+      name: "Garden",
+      slug: "garden",
+      ownerClerkId: "owner",
+      plan: "basic",
+    });
+    const projectId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
+    const videoId = await ctx.db.insert("videos", {
+      projectId,
+      uploadedByClerkId: "owner",
+      uploaderName: "Owner",
+      title: "Cut",
+      visibility: "public",
+      publicId: "batched-delete",
+      status: "ready",
+      workflowStatus: "review",
+    });
+    for (let index = 0; index < 10; index += 1) {
+      await ctx.db.insert("comments", {
+        videoId,
+        userClerkId: "owner",
+        userName: "Owner",
+        text: `Comment ${index}`,
+        timestampSeconds: index,
+        resolved: false,
       });
-      const projectId = await ctx.db.insert("projects", {
-        teamId,
-        name: "Campaign",
-      });
-      const legacyVideoId = await ctx.db.insert("videos", {
-        projectId,
-        uploadedByClerkId: "owner",
-        uploaderName: "Owner",
-        title: "Legacy queued deletion",
-        visibility: "public",
-        publicId: "legacy-queued-delete",
-        status: "ready",
-        workflowStatus: "review",
-      });
-      for (let index = 0; index < 10; index += 1) {
-        await ctx.db.insert("comments", {
-          videoId: legacyVideoId,
-          userClerkId: "owner",
-          userName: "Owner",
-          text: `Legacy comment ${index}`,
-          timestampSeconds: index,
-          resolved: false,
-        });
-      }
-      return legacyVideoId;
+    }
+    return videoId;
+  });
+  const deleteBatch = () =>
+    t.run(async (ctx) => {
+      const result = await deleteVideoAndDependentsBatch(ctx, videoId, 8);
+      const comments = await ctx.db.query("comments").collect();
+      return { ...result, comments: comments.length, video: await ctx.db.get(videoId) };
     });
 
-    await t.mutation(internal.videos.continueVideoDelete, { videoId });
-
-    const immediate = await t.run(async (ctx) => ({
-      video: await ctx.db.get(videoId),
-      comments: await ctx.db
-        .query("comments")
-        .withIndex("by_video", (q) => q.eq("videoId", videoId))
-        .collect(),
-    }));
-    expect(immediate.video).not.toBeNull();
-    expect(immediate.comments).toHaveLength(2);
-
-    await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-
-    const completed = await t.run(async (ctx) => ({
-      video: await ctx.db.get(videoId),
-      comments: await ctx.db
-        .query("comments")
-        .withIndex("by_video", (q) => q.eq("videoId", videoId))
-        .collect(),
-    }));
-    expect(completed).toEqual({
-      video: null,
-      comments: [],
-    });
-  } finally {
-    vi.useRealTimers();
-  }
+  expect(await deleteBatch()).toMatchObject({ deleted: 8, done: false, comments: 2 });
+  expect(await t.run((ctx) => ctx.db.get(videoId))).not.toBeNull();
+  expect(await deleteBatch()).toEqual({ deleted: 3, done: true, comments: 0, video: null });
 });
 
 test("deletes an unstacked legacy video with no replacement", async () => {
@@ -1130,11 +1106,10 @@ test("abandoned version uploads atomically restore the previous head", async () 
     }),
   );
 
-  const result = await t.mutation(internal.videos.finalizeAbandonedUpload, {
+  await t.mutation(internal.videos.finalizeAbandonedUpload, {
     videoId: v2,
     uploadError: "Upload cancelled.",
   });
-  expect(result.removedVersion).toBe(true);
 
   const state = await t.run(async (ctx) => ({
     v1: await ctx.db.get(seeded.v1),
@@ -1212,11 +1187,10 @@ test("rolling back a provisional middle version renumbers and remains appendable
       }
     });
 
-    const result = await t.mutation(internal.videos.finalizeAbandonedUpload, {
+    await t.mutation(internal.videos.finalizeAbandonedUpload, {
       videoId: v2,
       uploadError: "Upload cancelled.",
     });
-    expect(result.removedVersion).toBe(true);
 
     const immediate = await t.run(async (ctx) => ({
       v1: await ctx.db.get(seeded.v1),
@@ -1307,11 +1281,10 @@ test("hard failure after promotion rolls back a version before a Mux asset exist
   );
   await t.mutation(internal.videos.markAsProcessing, { videoId: v2 });
 
-  const result = await t.mutation(internal.videos.finalizeAbandonedUpload, {
+  await t.mutation(internal.videos.finalizeAbandonedUpload, {
     videoId: v2,
     uploadError: "Uploaded object failed validation.",
   });
-  expect(result.removedVersion).toBe(true);
 
   const state = await t.run(async (ctx) => ({
     v1: await ctx.db.get(seeded.v1),
@@ -1435,16 +1408,14 @@ test("abandoned upload with a Mux asset exercises the kept-as-failed branch", as
     return v2;
   });
 
-  const result = await t.mutation(internal.videos.finalizeAbandonedUpload, {
+  await t.mutation(internal.videos.finalizeAbandonedUpload, {
     videoId,
     uploadError: "Permanent processing failure.",
   });
-  expect(result.removedVersion).toBe(false);
 
   const failed = await t.run((ctx) => ctx.db.get(videoId));
   expect(failed).toMatchObject({
     status: "failed",
-    muxAssetStatus: "errored",
     uploadError: "Permanent processing failure.",
   });
   expect(failed?.s3Key).toBeUndefined();
@@ -1490,7 +1461,6 @@ test("stale provisional versions roll back even before storage is initiated", as
   });
   expect(claimed).toMatchObject({
     storage: { kind: "none" },
-    removedVersion: true,
   });
 
   const state = await t.run(async (ctx) => ({

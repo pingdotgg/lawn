@@ -5,6 +5,7 @@ import {
   ProtocolError,
   Server,
   WebStandardStreamableHTTPServerTransport,
+  type Tool,
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { httpAction, type ActionCtx } from "./_generated/server";
@@ -43,27 +44,12 @@ const BROWSER_CLIENT_ORIGINS = new Set([
 
 const toolName = (command: string) => command.replaceAll("-", "_");
 
-type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
-
-function toJsonValue(value: unknown): JsonValue {
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return value;
-  }
-  if (Array.isArray(value)) return value.map(toJsonValue);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toJsonValue(item)]));
-  }
-  return null;
-}
-
 // The same schema the command validates with, so the two cannot drift.
 function inputSchema(input: z.ZodType) {
   const schema = z.toJSONSchema(input, { io: "input", unrepresentable: "any" });
   return {
     type: "object" as const,
-    properties: Object.fromEntries(
-      Object.entries(schema.properties ?? {}).map(([key, value]) => [key, toJsonValue(value)]),
-    ),
+    properties: schema.properties as Tool["inputSchema"]["properties"],
     required: schema.required ?? [],
     additionalProperties: false,
   };

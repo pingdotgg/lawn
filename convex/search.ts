@@ -1,7 +1,7 @@
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
-import type { Actor } from "./auth";
+import { findMembership, findTeamBySlug, type Actor } from "./auth";
 import { query } from "./functions";
 import { MAX_FOLDER_DEPTH } from "./projects";
 import { matchRank, queryWords } from "./searchText";
@@ -13,15 +13,9 @@ const RECENT_LIMIT = 5;
 // Soft membership check: the palette gets an empty list instead of an error.
 async function teamForMember(ctx: QueryCtx, actor: Actor | null, teamSlug: string) {
   if (!actor) return null;
-  const team = await ctx.db
-    .query("teams")
-    .withIndex("by_slug", (q) => q.eq("slug", teamSlug))
-    .unique();
+  const team = await findTeamBySlug(ctx, teamSlug);
   if (!team) return null;
-  const membership = await ctx.db
-    .query("teamMembers")
-    .withIndex("by_team_and_user", (q) => q.eq("teamId", team._id).eq("userClerkId", actor.userId))
-    .unique();
+  const membership = await findMembership(ctx, team._id, actor.userId);
   return membership ? team : null;
 }
 
@@ -55,24 +49,13 @@ async function toResult(
   entry: Doc<"searchEntries">,
   pathFor: ReturnType<typeof folderPathResolver>,
 ) {
+  const shared = { title: entry.title, projectId: entry.projectId };
   if (entry.kind === "video") {
-    return {
-      kind: "video" as const,
-      id: entry._id,
-      title: entry.title,
-      projectId: entry.projectId,
-      videoId: entry.videoId,
-      path: await pathFor(entry.projectId),
-    };
+    const path = await pathFor(entry.projectId);
+    return { ...shared, kind: "video" as const, videoId: entry.videoId, path };
   }
   const folder = await ctx.db.get("projects", entry.projectId);
-  return {
-    kind: "folder" as const,
-    id: entry._id,
-    title: entry.title,
-    projectId: entry.projectId,
-    path: await pathFor(folder?.parentId),
-  };
+  return { ...shared, kind: "folder" as const, path: await pathFor(folder?.parentId) };
 }
 
 export const search = query({

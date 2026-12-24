@@ -8,12 +8,7 @@ export type TeamPlan = "basic" | "pro";
 
 const GIBIBYTE = 1024 ** 3;
 
-export const TEAM_PLAN_MONTHLY_PRICE_USD: Record<TeamPlan, number> = {
-  basic: 5,
-  pro: 25,
-};
-
-export const TEAM_PLAN_STORAGE_LIMIT_BYTES: Record<TeamPlan, number> = {
+const TEAM_PLAN_STORAGE_LIMIT_BYTES: Record<TeamPlan, number> = {
   basic: 100 * GIBIBYTE,
   pro: 1024 * GIBIBYTE,
 };
@@ -27,11 +22,8 @@ export function resolvePlanFromStripePriceId(
 ): TeamPlan | null {
   if (!hasText(stripePriceId)) return null;
 
-  const basicPriceId = process.env.STRIPE_PRICE_BASIC_MONTHLY;
-  const proPriceId = process.env.STRIPE_PRICE_PRO_MONTHLY;
-
-  if (hasText(basicPriceId) && stripePriceId === basicPriceId) return "basic";
-  if (hasText(proPriceId) && stripePriceId === proPriceId) return "pro";
+  if (stripePriceId === process.env.STRIPE_PRICE_BASIC_MONTHLY) return "basic";
+  if (stripePriceId === process.env.STRIPE_PRICE_PRO_MONTHLY) return "pro";
   return null;
 }
 
@@ -177,10 +169,4 @@ export async function assertTeamCanStoreBytes(
         : "Storage limit reached for the basic plan. Upgrade to continue uploading.",
     );
   }
-
-  return {
-    ...state,
-    storageUsedBytes,
-    storageLimitBytes,
-  };
 }

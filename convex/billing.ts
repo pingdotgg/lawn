@@ -2,6 +2,8 @@ import { StripeSubscriptions } from "@convex-dev/stripe";
 import { v } from "convex/values";
 import Stripe from "stripe";
 import { api, components, internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import type { ActionCtx } from "./_generated/server";
 import { action, internalMutation, query } from "./functions";
 import { requireActor, requireTeamAccess } from "./auth";
 import {
@@ -14,39 +16,32 @@ import {
   isLiveStripeSubscriptionStatus,
   resolvePlanFromStripePriceId,
   selectTeamSubscription,
-  TEAM_PLAN_MONTHLY_PRICE_USD,
-  TEAM_PLAN_STORAGE_LIMIT_BYTES,
   type TeamPlan,
 } from "./billingHelpers";
 
 const stripeClient = new StripeSubscriptions(components.stripe, {});
 const stripe = new Stripe(stripeClient.apiKey);
 const TEAM_TRIAL_DAYS = 7;
+const MANAGE_BILLING_OWNER_ONLY = "Only team owners can manage billing.";
 const PLAN_RANK = {
   basic: 0,
   pro: 1,
 } as const satisfies Record<TeamPlan, number>;
 
 const teamPlanValidator = v.union(v.literal("basic"), v.literal("pro"));
-const teamRoleValidator = v.union(
-  v.literal("owner"),
-  v.literal("admin"),
-  v.literal("member"),
-  v.literal("viewer"),
-);
+async function requireOwnedTeam(ctx: ActionCtx, teamId: Id<"teams">, message: string) {
+  const team = await ctx.runQuery(api.teams.get, { teamId });
+  if (!team) throw new Error("Team not found");
+  if (team.role !== "owner") throw new Error(message);
+  return team;
+}
 
-function getSubscriptionSyncData(
-  subscription: Stripe.Subscription,
-  fallback?: {
-    currentPeriodEnd: number;
-    priceId: string;
-  },
-) {
+function getSubscriptionSyncData(subscription: Stripe.Subscription) {
   const item = subscription.items.data[0];
   const stripeCustomerId =
     typeof subscription.customer === "string" ? subscription.customer : subscription.customer.id;
 
-  if (!item && !fallback) {
+  if (!item) {
     throw new Error("Subscription has no items.");
   }
 
@@ -54,12 +49,12 @@ function getSubscriptionSyncData(
     stripeSubscriptionId: subscription.id,
     stripeCustomerId,
     status: subscription.status,
-    currentPeriodEnd: item?.current_period_end ?? fallback!.currentPeriodEnd,
-    cancelAtPeriodEnd: subscription.cancel_at_period_end ?? false,
+    currentPeriodEnd: item.current_period_end,
+    cancelAtPeriodEnd: subscription.cancel_at_period_end,
     cancelAt: subscription.cancel_at ?? undefined,
-    quantity: item?.quantity ?? 1,
-    priceId: item?.price.id ?? fallback!.priceId,
-    metadata: subscription.metadata ?? {},
+    quantity: item.quantity ?? 1,
+    priceId: item.price.id,
+    metadata: subscription.metadata,
   };
 }
 
@@ -120,20 +115,11 @@ export const createSubscriptionCheckout = action({
     cancelUrl: v.string(),
   },
   returns: v.object({
-    sessionId: v.string(),
     url: v.union(v.string(), v.null()),
   }),
-  handler: async (ctx, args): Promise<{ sessionId: string; url: string | null }> => {
+  handler: async (ctx, args): Promise<{ url: string | null }> => {
     const actor = requireActor(ctx.actor);
-    const team = await ctx.runQuery(api.teams.get, { teamId: args.teamId });
-
-    if (!team) {
-      throw new Error("Team not found");
-    }
-
-    if (team.role !== "owner") {
-      throw new Error("Only team owners can manage billing.");
-    }
+    const team = await requireOwnedTeam(ctx, args.teamId, MANAGE_BILLING_OWNER_ONLY);
 
     const existingSubscription = await getTeamSubscription(ctx, team);
 
@@ -198,10 +184,7 @@ export const createSubscriptionCheckout = action({
     };
 
     const session = await stripe.checkout.sessions.create(sessionParams);
-    return {
-      sessionId: session.id,
-      url: session.url,
-    };
+    return { url: session.url };
   },
 });
 
@@ -214,9 +197,7 @@ export const deleteTeam = action({
   args: { teamId: v.id("teams") },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
-    const team = await ctx.runQuery(api.teams.get, { teamId: args.teamId });
-    if (!team) throw new Error("Team not found");
-    if (team.role !== "owner") throw new Error("Only team owners can delete a team.");
+    const team = await requireOwnedTeam(ctx, args.teamId, "Only team owners can delete a team.");
 
     if (team.stripeCustomerId) {
       await assertNoLiveStripeBilling(team.stripeCustomerId, DELETE_WITH_SUBSCRIPTION_MESSAGE);
@@ -235,15 +216,7 @@ export const reconcileTeamSubscription = action({
     status: v.union(v.literal("synced"), v.literal("no_customer"), v.literal("not_found")),
   }),
   handler: async (ctx, args) => {
-    const team = await ctx.runQuery(api.teams.get, { teamId: args.teamId });
-
-    if (!team) {
-      throw new Error("Team not found");
-    }
-
-    if (team.role !== "owner") {
-      throw new Error("Only team owners can manage billing.");
-    }
+    const team = await requireOwnedTeam(ctx, args.teamId, MANAGE_BILLING_OWNER_ONLY);
 
     if (!team.stripeCustomerId) {
       return { status: "no_customer" as const };
@@ -268,24 +241,18 @@ export const reconcileTeamSubscription = action({
     // Sync every subscription, not just the governing one, so a duplicate
     // that missed its webhook still shows up in the billing warning.
     for (const candidate of teamSubscriptions) {
-      const syncData = getSubscriptionSyncData(candidate);
+      const { stripeCustomerId, ...syncData } = getSubscriptionSyncData(candidate);
       const existingSubscription = await ctx.runQuery(components.stripe.public.getSubscription, {
         stripeSubscriptionId: candidate.id,
       });
 
       if (existingSubscription) {
-        await ctx.runMutation(components.stripe.private.handleSubscriptionUpdated, {
-          stripeSubscriptionId: syncData.stripeSubscriptionId,
-          status: syncData.status,
-          currentPeriodEnd: syncData.currentPeriodEnd,
-          cancelAtPeriodEnd: syncData.cancelAtPeriodEnd,
-          cancelAt: syncData.cancelAt,
-          quantity: syncData.quantity,
-          priceId: syncData.priceId,
-          metadata: syncData.metadata,
-        });
+        await ctx.runMutation(components.stripe.private.handleSubscriptionUpdated, syncData);
       } else {
-        await ctx.runMutation(components.stripe.private.handleSubscriptionCreated, syncData);
+        await ctx.runMutation(components.stripe.private.handleSubscriptionCreated, {
+          ...syncData,
+          stripeCustomerId,
+        });
       }
     }
 
@@ -311,15 +278,7 @@ export const createCustomerPortalSession = action({
     url: v.string(),
   }),
   handler: async (ctx, args): Promise<{ url: string }> => {
-    const team = await ctx.runQuery(api.teams.get, { teamId: args.teamId });
-
-    if (!team) {
-      throw new Error("Team not found");
-    }
-
-    if (team.role !== "owner") {
-      throw new Error("Only team owners can manage billing.");
-    }
+    const team = await requireOwnedTeam(ctx, args.teamId, MANAGE_BILLING_OWNER_ONLY);
 
     const existingSubscription = await getTeamSubscription(ctx, team);
 
@@ -346,15 +305,7 @@ export const updateTeamSubscriptionPlan = action({
     subscriptionStatus: v.string(),
   }),
   handler: async (ctx, args): Promise<{ plan: TeamPlan; subscriptionStatus: string }> => {
-    const team = await ctx.runQuery(api.teams.get, { teamId: args.teamId });
-
-    if (!team) {
-      throw new Error("Team not found");
-    }
-
-    if (team.role !== "owner") {
-      throw new Error("Only team owners can manage billing.");
-    }
+    const team = await requireOwnedTeam(ctx, args.teamId, MANAGE_BILLING_OWNER_ONLY);
 
     const existingSubscription = await getTeamSubscription(ctx, team);
 
@@ -408,25 +359,13 @@ export const updateTeamSubscriptionPlan = action({
       proration_behavior: "create_prorations",
     });
 
-    const syncData = getSubscriptionSyncData(updatedSubscription, {
-      currentPeriodEnd: 0,
-      priceId: stripePriceId,
-    });
+    const { stripeCustomerId, ...syncData } = getSubscriptionSyncData(updatedSubscription);
 
-    await ctx.runMutation(components.stripe.private.handleSubscriptionUpdated, {
-      stripeSubscriptionId: syncData.stripeSubscriptionId,
-      status: syncData.status,
-      currentPeriodEnd: syncData.currentPeriodEnd,
-      cancelAtPeriodEnd: syncData.cancelAtPeriodEnd,
-      cancelAt: syncData.cancelAt,
-      quantity: syncData.quantity,
-      priceId: syncData.priceId,
-      metadata: syncData.metadata,
-    });
+    await ctx.runMutation(components.stripe.private.handleSubscriptionUpdated, syncData);
 
     await ctx.runMutation(internal.billing.syncTeamSubscriptionFromWebhook, {
       orgId: team._id,
-      stripeCustomerId: syncData.stripeCustomerId,
+      stripeCustomerId,
       stripeSubscriptionId: syncData.stripeSubscriptionId,
       stripePriceId: syncData.priceId,
       status: syncData.status,
@@ -445,41 +384,28 @@ export const getTeamBilling = query({
   },
   returns: v.object({
     plan: teamPlanValidator,
-    monthlyPriceUsd: v.number(),
-    storageLimitBytes: v.number(),
     storageUsedBytes: v.number(),
     hasActiveSubscription: v.boolean(),
     subscriptionStatus: v.union(v.string(), v.null()),
     stripeCustomerId: v.union(v.string(), v.null()),
-    stripeSubscriptionId: v.union(v.string(), v.null()),
-    stripePriceId: v.union(v.string(), v.null()),
     currentPeriodEnd: v.union(v.number(), v.null()),
     liveSubscriptionCount: v.number(),
-    role: teamRoleValidator,
-    canManageBilling: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    const { membership } = await requireTeamAccess(ctx, ctx.actor, args.teamId);
+    await requireTeamAccess(ctx, ctx.actor, args.teamId);
     const subscriptionState = await getTeamSubscriptionState(ctx, args.teamId);
     const storageUsedBytes = await getTeamStorageUsedBytes(ctx, args.teamId);
     const subscription = subscriptionState.subscription;
 
     return {
       plan: subscriptionState.plan,
-      monthlyPriceUsd: TEAM_PLAN_MONTHLY_PRICE_USD[subscriptionState.plan],
-      storageLimitBytes: TEAM_PLAN_STORAGE_LIMIT_BYTES[subscriptionState.plan],
       storageUsedBytes,
       hasActiveSubscription: subscriptionState.hasActiveSubscription,
       subscriptionStatus: subscription?.status ?? subscriptionState.team.billingStatus ?? null,
       stripeCustomerId:
         subscriptionState.team.stripeCustomerId ?? subscription?.stripeCustomerId ?? null,
-      stripeSubscriptionId:
-        subscription?.stripeSubscriptionId ?? subscriptionState.team.stripeSubscriptionId ?? null,
-      stripePriceId: subscription?.priceId ?? subscriptionState.team.stripePriceId ?? null,
       currentPeriodEnd: subscription?.currentPeriodEnd ?? null,
       liveSubscriptionCount: subscriptionState.liveSubscriptionCount,
-      role: membership.role,
-      canManageBilling: membership.role === "owner",
     };
   },
 });

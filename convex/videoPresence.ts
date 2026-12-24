@@ -1,5 +1,5 @@
 import { Presence } from "@convex-dev/presence";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { components } from "./_generated/api";
 import { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./functions";
@@ -82,11 +82,7 @@ export const heartbeat = mutation({
 
     const roomId = roomIdForVideo(args.videoId);
     let userId: string;
-    let data: {
-      kind: "member" | "guest";
-      displayName: string;
-      avatarUrl?: string;
-    };
+    let data: Infer<typeof watcherDataValidator>;
 
     if (actor) {
       userId = `clerk:${actor.userId}`;
@@ -131,60 +127,18 @@ export const list = query({
     v.object({
       userId: v.string(),
       online: v.boolean(),
-      lastDisconnected: v.number(),
       data: v.optional(watcherDataValidator),
     }),
   ),
   handler: async (ctx, args) => {
     const state = await presence.list(ctx, args.roomToken);
 
-    return state.map((entry) => {
-      const raw = entry.data;
-      const parsed =
-        raw &&
-        typeof raw === "object" &&
-        ("kind" in raw || "displayName" in raw) &&
-        (raw as { kind?: string }).kind &&
-        (raw as { displayName?: string }).displayName
-          ? (raw as {
-              kind: "member" | "guest";
-              displayName: string;
-              avatarUrl?: string;
-            })
-          : undefined;
-
-      if (parsed) {
-        return {
-          userId: entry.userId,
-          online: entry.online,
-          lastDisconnected: entry.lastDisconnected,
-          data: parsed,
-        };
-      }
-
-      if (entry.userId.startsWith("guest:")) {
-        const clientId = entry.userId.slice("guest:".length);
-        return {
-          userId: entry.userId,
-          online: entry.online,
-          lastDisconnected: entry.lastDisconnected,
-          data: {
-            kind: "guest" as const,
-            displayName: guestDisplayName(clientId),
-          },
-        };
-      }
-
-      return {
-        userId: entry.userId,
-        online: entry.online,
-        lastDisconnected: entry.lastDisconnected,
-        data: {
-          kind: "member" as const,
-          displayName: "Member",
-        },
-      };
-    });
+    // heartbeat writes a watcher and its data in one transaction, so the data always fits.
+    return state.map(({ userId, online, data }) => ({
+      userId,
+      online,
+      data: data as Infer<typeof watcherDataValidator> | undefined,
+    }));
   },
 });
 

@@ -1,6 +1,6 @@
 import { registerRoutes } from "@convex-dev/stripe";
 import { httpRouter } from "convex/server";
-import { httpAction } from "./_generated/server";
+import { httpAction, type ActionCtx } from "./_generated/server";
 import type Stripe from "stripe";
 import { components, internal } from "./_generated/api";
 import * as agentHttp from "./agentHttp";
@@ -9,60 +9,26 @@ import * as agentOAuth from "./agentOAuth";
 
 const http = httpRouter();
 
-function getSubscriptionPriceId(subscription: Stripe.Subscription): string | undefined {
-  return subscription.items.data[0]?.price?.id;
-}
-
-function getSubscriptionOrgId(subscription: Stripe.Subscription): string | undefined {
-  const orgId = subscription.metadata.orgId;
-  return typeof orgId === "string" && orgId.length > 0 ? orgId : undefined;
+async function syncSubscription(
+  ctx: Pick<ActionCtx, "runMutation">,
+  event: { data: { object: Stripe.Subscription } },
+) {
+  const subscription = event.data.object;
+  await ctx.runMutation(internal.billing.syncTeamSubscriptionFromWebhook, {
+    orgId: subscription.metadata.orgId,
+    stripeCustomerId: typeof subscription.customer === "string" ? subscription.customer : undefined,
+    stripeSubscriptionId: subscription.id,
+    stripePriceId: subscription.items.data[0]?.price.id,
+    status: subscription.status,
+  });
 }
 
 registerRoutes(http, components.stripe, {
   webhookPath: "/stripe/webhook",
   events: {
-    "customer.subscription.created": async (
-      ctx,
-      event: Stripe.Event & { type: "customer.subscription.created" },
-    ) => {
-      const subscription = event.data.object as Stripe.Subscription;
-      await ctx.runMutation(internal.billing.syncTeamSubscriptionFromWebhook, {
-        orgId: getSubscriptionOrgId(subscription),
-        stripeCustomerId:
-          typeof subscription.customer === "string" ? subscription.customer : undefined,
-        stripeSubscriptionId: subscription.id,
-        stripePriceId: getSubscriptionPriceId(subscription),
-        status: subscription.status,
-      });
-    },
-    "customer.subscription.updated": async (
-      ctx,
-      event: Stripe.Event & { type: "customer.subscription.updated" },
-    ) => {
-      const subscription = event.data.object as Stripe.Subscription;
-      await ctx.runMutation(internal.billing.syncTeamSubscriptionFromWebhook, {
-        orgId: getSubscriptionOrgId(subscription),
-        stripeCustomerId:
-          typeof subscription.customer === "string" ? subscription.customer : undefined,
-        stripeSubscriptionId: subscription.id,
-        stripePriceId: getSubscriptionPriceId(subscription),
-        status: subscription.status,
-      });
-    },
-    "customer.subscription.deleted": async (
-      ctx,
-      event: Stripe.Event & { type: "customer.subscription.deleted" },
-    ) => {
-      const subscription = event.data.object as Stripe.Subscription;
-      await ctx.runMutation(internal.billing.syncTeamSubscriptionFromWebhook, {
-        orgId: getSubscriptionOrgId(subscription),
-        stripeCustomerId:
-          typeof subscription.customer === "string" ? subscription.customer : undefined,
-        stripeSubscriptionId: subscription.id,
-        stripePriceId: getSubscriptionPriceId(subscription),
-        status: subscription.status,
-      });
-    },
+    "customer.subscription.created": syncSubscription,
+    "customer.subscription.updated": syncSubscription,
+    "customer.subscription.deleted": syncSubscription,
   },
 });
 
@@ -73,21 +39,15 @@ http.route({
     const rawBody = await request.text();
     const signature = request.headers.get("mux-signature") ?? undefined;
 
-    try {
-      const result = await ctx.runAction(internal.muxActions.processWebhook, {
-        rawBody,
-        signature,
-      });
+    const result = await ctx.runAction(internal.muxActions.processWebhook, {
+      rawBody,
+      signature,
+    });
 
-      return new Response(result.message, { status: result.status });
-    } catch (error) {
-      console.error("Mux webhook proxy failed", error);
-      return new Response("Webhook processing failed", { status: 500 });
-    }
+    return new Response(result.message, { status: result.status });
   }),
 });
 
-// Health check endpoint
 http.route({
   path: "/health",
   method: "GET",
@@ -105,31 +65,17 @@ http.route({ pathPrefix: "/api/agents/v1/", method: "POST", handler: agentHttp.c
 for (const method of ["POST", "GET", "DELETE", "OPTIONS"] as const) {
   http.route({ path: "/mcp", method, handler: mcp });
 }
-for (const path of [
-  "/.well-known/oauth-protected-resource",
-  "/.well-known/oauth-protected-resource/mcp",
-]) {
-  http.route({ path, method: "GET", handler: agentOAuth.protectedResourceMetadata });
-  http.route({ path, method: "OPTIONS", handler: agentOAuth.preflight });
-}
-http.route({
-  path: "/.well-known/oauth-authorization-server",
-  method: "GET",
-  handler: agentOAuth.authorizationServerMetadata,
-});
-http.route({
-  path: "/.well-known/oauth-authorization-server",
-  method: "OPTIONS",
-  handler: agentOAuth.preflight,
-});
-http.route({ path: "/oauth/authorize", method: "GET", handler: agentOAuth.authorize });
-for (const [path, handler] of [
-  ["/oauth/register", agentOAuth.register],
-  ["/oauth/token", agentOAuth.token],
-  ["/oauth/revoke", agentOAuth.revoke],
+for (const [method, path, handler] of [
+  ["GET", "/.well-known/oauth-protected-resource", agentOAuth.protectedResourceMetadata],
+  ["GET", "/.well-known/oauth-protected-resource/mcp", agentOAuth.protectedResourceMetadata],
+  ["GET", "/.well-known/oauth-authorization-server", agentOAuth.authorizationServerMetadata],
+  ["POST", "/oauth/register", agentOAuth.register],
+  ["POST", "/oauth/token", agentOAuth.token],
+  ["POST", "/oauth/revoke", agentOAuth.revoke],
 ] as const) {
-  http.route({ path, method: "POST", handler });
+  http.route({ path, method, handler });
   http.route({ path, method: "OPTIONS", handler: agentOAuth.preflight });
 }
+http.route({ path: "/oauth/authorize", method: "GET", handler: agentOAuth.authorize });
 
 export default http;

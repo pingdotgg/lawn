@@ -8,7 +8,6 @@ import { buildMuxThumbnailUrl, getMuxAsset, verifyMuxWebhookSignature } from "./
 
 type MuxData = {
   id?: string;
-  upload_id?: string;
   asset_id?: string;
   passthrough?: string;
   duration?: number;
@@ -29,7 +28,6 @@ function summarizeMuxData(data: MuxData) {
   return {
     id: asString(data.id),
     assetId: asString(data.asset_id),
-    uploadId: asString(data.upload_id),
     passthrough: asString(data.passthrough),
     duration: typeof data.duration === "number" ? data.duration : undefined,
     playbackIds: summarizePlaybackIds(data.playback_ids),
@@ -48,37 +46,19 @@ function getErrorMessage(data: MuxData): string | undefined {
 }
 
 function getPreferredPlaybackId(playbackIds: MuxData["playback_ids"]): string | undefined {
-  if (!playbackIds || playbackIds.length === 0) return undefined;
-
-  const publicPlayback = playbackIds.find((item) => item.policy === "public" && item.id);
-  if (publicPlayback?.id) return publicPlayback.id;
-
-  const signedPlayback = playbackIds.find((item) => item.policy === "signed" && item.id);
-  if (signedPlayback?.id) return signedPlayback.id;
-
-  return playbackIds.find((item) => typeof item.id === "string")?.id;
+  return playbackIds?.find((item) => item.policy === "public" && item.id)?.id;
 }
 
 async function resolveVideoIdFromMuxRefs(
   ctx: ActionCtx,
   data: MuxData,
 ): Promise<Id<"videos"> | null> {
-  const uploadId = asString(data.upload_id);
-  if (uploadId) {
-    const fromUpload = (await ctx.runQuery(internal.videos.getVideoByMuxUploadId, {
-      muxUploadId: uploadId,
-    })) as { videoId?: Id<"videos"> } | null;
-    if (fromUpload?.videoId) {
-      return fromUpload.videoId;
-    }
-  }
-
   const assetId = asString(data.asset_id);
   if (assetId) {
-    const fromAsset = (await ctx.runQuery(internal.videos.getVideoByMuxAssetId, {
+    const fromAsset = await ctx.runQuery(internal.videos.getVideoByMuxAssetId, {
       muxAssetId: assetId,
-    })) as { videoId?: Id<"videos"> } | null;
-    if (fromAsset?.videoId) {
+    });
+    if (fromAsset) {
       return fromAsset.videoId;
     }
   }
@@ -141,11 +121,10 @@ export const processWebhook = internalAction({
             break;
           }
 
-          const videoId =
-            (await resolveVideoIdFromMuxRefs(ctx, {
-              ...data,
-              asset_id: assetId,
-            })) ?? null;
+          const videoId = await resolveVideoIdFromMuxRefs(ctx, {
+            ...data,
+            asset_id: assetId,
+          });
 
           if (!videoId) {
             console.error("Could not resolve video for Mux asset.created", {
@@ -180,12 +159,10 @@ export const processWebhook = internalAction({
 
           if (!resolvedPassthrough || !playbackId || duration === undefined) {
             const asset = await getMuxAsset(assetId);
-            const assetPlaybackIds = asset.playback_ids as MuxData["playback_ids"];
 
             resolvedPassthrough = resolvedPassthrough ?? asString(asset.passthrough);
-            playbackId = playbackId ?? getPreferredPlaybackId(assetPlaybackIds);
-            duration =
-              duration ?? (typeof asset.duration === "number" ? asset.duration : undefined);
+            playbackId = playbackId ?? getPreferredPlaybackId(asset.playback_ids);
+            duration = duration ?? asset.duration;
           }
 
           if (!playbackId) {
@@ -197,19 +174,16 @@ export const processWebhook = internalAction({
             break;
           }
 
-          const videoId =
-            (await resolveVideoIdFromMuxRefs(ctx, {
-              ...data,
-              asset_id: assetId,
-              upload_id: asString(data.upload_id),
-              passthrough: resolvedPassthrough,
-            })) ?? null;
+          const videoId = await resolveVideoIdFromMuxRefs(ctx, {
+            ...data,
+            asset_id: assetId,
+            passthrough: resolvedPassthrough,
+          });
 
           if (!videoId) {
             console.error("Could not resolve video for Mux asset.ready", {
               eventType,
               assetId,
-              uploadId: asString(data.upload_id),
               passthrough: resolvedPassthrough,
             });
             break;
@@ -268,37 +242,6 @@ export const processWebhook = internalAction({
             eventType,
             ...eventSummary,
             assetId,
-          });
-          break;
-        }
-
-        case "video.upload.cancelled":
-        case "video.upload.errored": {
-          const uploadId = asString(data.id) ?? asString(data.upload_id);
-          const videoId = await resolveVideoIdFromMuxRefs(ctx, {
-            ...data,
-            upload_id: uploadId,
-          });
-
-          if (!videoId) {
-            console.error("Could not resolve video for Mux upload failure", {
-              eventType,
-              ...eventSummary,
-              uploadId,
-            });
-            break;
-          }
-
-          const errorMessage = getErrorMessage(data) ?? "Mux upload failed or was cancelled.";
-          console.error("Marking video failed from Mux upload failure", {
-            eventType,
-            videoId,
-            uploadId,
-            errorMessage,
-          });
-          await ctx.runMutation(internal.videos.markAsFailed, {
-            videoId,
-            uploadError: errorMessage,
           });
           break;
         }
