@@ -25,7 +25,7 @@ export default defineConfig({
       srcDirectory: "app",
       spa: {
         enabled: true,
-        maskPath: "/mono",
+        maskPath: "/spa-shell",
         prerender: {
           outputPath: "/_shell",
           crawlLinks: false,
