@@ -38,10 +38,6 @@ const shareLinkRateLimiter = new RateLimiter(components.rateLimiter, {
   },
 });
 
-function hasPasswordProtection(link: Pick<Doc<"shareLinks">, "password" | "passwordHash">) {
-  return Boolean(link.passwordHash || link.password);
-}
-
 function normalizeProvidedPassword(password: string | null | undefined) {
   if (password === undefined || password === null || password.length === 0) {
     return undefined;
@@ -101,7 +97,6 @@ export const create = mutation({
       createdByName: actor.name,
       expiresAt,
       allowDownload: args.allowDownload ?? false,
-      password: undefined,
       passwordHash,
       failedAccessAttempts: 0,
       lockedUntil: undefined,
@@ -132,7 +127,7 @@ export const list = query({
       expiresAt: link.expiresAt,
       allowDownload: link.allowDownload,
       viewCount: link.viewCount,
-      hasPassword: hasPasswordProtection(link),
+      hasPassword: Boolean(link.passwordHash),
       creatorName: link.createdByName,
       isExpired: link.expiresAt ? link.expiresAt < Date.now() : false,
     }));
@@ -183,10 +178,8 @@ export const update = mutation({
       const normalizedPassword = normalizeProvidedPassword(args.password ?? undefined);
       if (normalizedPassword) {
         updates.passwordHash = await hashPassword(normalizedPassword);
-        updates.password = undefined;
       } else {
         updates.passwordHash = undefined;
-        updates.password = undefined;
       }
       updates.failedAccessAttempts = 0;
       updates.lockedUntil = undefined;
@@ -217,7 +210,7 @@ export const getByToken = query({
       return { status: "missing" as const };
     }
 
-    if (hasPasswordProtection(link)) {
+    if (link.passwordHash) {
       return { status: "requiresPassword" as const };
     }
 
@@ -264,18 +257,12 @@ export const issueAccessGrant = mutation({
       return { ok: false, grantToken: null };
     }
 
-    if (hasPasswordProtection(link)) {
+    if (link.passwordHash) {
       if (link.lockedUntil && link.lockedUntil > now) {
         return { ok: false, grantToken: null };
       }
 
-      const password = args.password ?? "";
-      let passwordMatches = false;
-      if (link.passwordHash) {
-        passwordMatches = await verifyPassword(password, link.passwordHash);
-      } else if (link.password) {
-        passwordMatches = password === link.password;
-      }
+      const passwordMatches = await verifyPassword(args.password ?? "", link.passwordHash);
 
       if (!passwordMatches) {
         await shareLinkRateLimiter.limit(ctx, "passwordFailuresByToken", {
@@ -301,10 +288,6 @@ export const issueAccessGrant = mutation({
       }
       if (link.lockedUntil !== undefined) {
         successUpdates.lockedUntil = undefined;
-      }
-      if (link.password && !link.passwordHash) {
-        successUpdates.passwordHash = await hashPassword(link.password);
-        successUpdates.password = undefined;
       }
 
       await ctx.db.patch(link._id, { ...successUpdates, viewCount: link.viewCount + 1 });

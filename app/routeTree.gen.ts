@@ -12,10 +12,10 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AccountRouteImport } from './routes/account'
 import { Route as DashboardRouteRouteImport } from './routes/dashboard/route'
-import { Route as MonoRouteImport } from './routes/mono'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
+import { Route as SpaShellRouteImport } from './routes/spa-shell'
 import { Route as AgentsAuthorizeRouteImport } from './routes/agents.authorize'
 import { Route as CompareFrameioRouteImport } from './routes/compare.frameio'
 import { Route as CompareWipsterRouteImport } from './routes/compare.wipster'
@@ -49,11 +49,6 @@ const DashboardRouteRoute = DashboardRouteRouteImport.update({
   path: '/dashboard',
   getParentRoute: () => rootRouteImport,
 } as any)
-const MonoRoute = MonoRouteImport.update({
-  id: '/mono',
-  path: '/mono',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const PricingRoute = PricingRouteImport.update({
   id: '/pricing',
   path: '/pricing',
@@ -67,6 +62,11 @@ const SignInRoute = SignInRouteImport.update({
 const SignUpRoute = SignUpRouteImport.update({
   id: '/sign-up',
   path: '/sign-up',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SpaShellRoute = SpaShellRouteImport.update({
+  id: '/spa-shell',
+  path: '/spa-shell',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AgentsAuthorizeRoute = AgentsAuthorizeRouteImport.update({
@@ -163,10 +163,10 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRouteRouteWithChildren
   '/account': typeof AccountRoute
-  '/mono': typeof MonoRoute
   '/pricing': typeof PricingRoute
   '/sign-in': typeof SignInRouteWithChildren
   '/sign-up': typeof SignUpRouteWithChildren
+  '/spa-shell': typeof SpaShellRoute
   '/agents/authorize': typeof AgentsAuthorizeRoute
   '/compare/frameio': typeof CompareFrameioRoute
   '/compare/wipster': typeof CompareWipsterRoute
@@ -188,10 +188,10 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/account': typeof AccountRoute
-  '/mono': typeof MonoRoute
   '/pricing': typeof PricingRoute
   '/sign-in': typeof SignInRouteWithChildren
   '/sign-up': typeof SignUpRouteWithChildren
+  '/spa-shell': typeof SpaShellRoute
   '/agents/authorize': typeof AgentsAuthorizeRoute
   '/compare/frameio': typeof CompareFrameioRoute
   '/compare/wipster': typeof CompareWipsterRoute
@@ -213,10 +213,10 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/dashboard': typeof DashboardRouteRouteWithChildren
   '/account': typeof AccountRoute
-  '/mono': typeof MonoRoute
   '/pricing': typeof PricingRoute
   '/sign-in': typeof SignInRouteWithChildren
   '/sign-up': typeof SignUpRouteWithChildren
+  '/spa-shell': typeof SpaShellRoute
   '/agents/authorize': typeof AgentsAuthorizeRoute
   '/compare/frameio': typeof CompareFrameioRoute
   '/compare/wipster': typeof CompareWipsterRoute
@@ -241,10 +241,10 @@ export interface FileRouteTypes {
     | '/'
     | '/dashboard'
     | '/account'
-    | '/mono'
     | '/pricing'
     | '/sign-in'
     | '/sign-up'
+    | '/spa-shell'
     | '/agents/authorize'
     | '/compare/frameio'
     | '/compare/wipster'
@@ -266,10 +266,10 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/account'
-    | '/mono'
     | '/pricing'
     | '/sign-in'
     | '/sign-up'
+    | '/spa-shell'
     | '/agents/authorize'
     | '/compare/frameio'
     | '/compare/wipster'
@@ -290,10 +290,10 @@ export interface FileRouteTypes {
     | '/'
     | '/dashboard'
     | '/account'
-    | '/mono'
     | '/pricing'
     | '/sign-in'
     | '/sign-up'
+    | '/spa-shell'
     | '/agents/authorize'
     | '/compare/frameio'
     | '/compare/wipster'
@@ -317,10 +317,10 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DashboardRouteRoute: typeof DashboardRouteRouteWithChildren
   AccountRoute: typeof AccountRoute
-  MonoRoute: typeof MonoRoute
   PricingRoute: typeof PricingRoute
   SignInRoute: typeof SignInRouteWithChildren
   SignUpRoute: typeof SignUpRouteWithChildren
+  SpaShellRoute: typeof SpaShellRoute
   AgentsAuthorizeRoute: typeof AgentsAuthorizeRoute
   CompareFrameioRoute: typeof CompareFrameioRoute
   CompareWipsterRoute: typeof CompareWipsterRoute
@@ -354,13 +354,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DashboardRouteRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/mono': {
-      id: '/mono'
-      path: '/mono'
-      fullPath: '/mono'
-      preLoaderRoute: typeof MonoRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/pricing': {
       id: '/pricing'
       path: '/pricing'
@@ -380,6 +373,13 @@ declare module '@tanstack/react-router' {
       path: '/sign-up'
       fullPath: '/sign-up'
       preLoaderRoute: typeof SignUpRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/spa-shell': {
+      id: '/spa-shell'
+      path: '/spa-shell'
+      fullPath: '/spa-shell'
+      preLoaderRoute: typeof SpaShellRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/agents/authorize': {
@@ -576,10 +576,10 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DashboardRouteRoute: DashboardRouteRouteWithChildren,
   AccountRoute: AccountRoute,
-  MonoRoute: MonoRoute,
   PricingRoute: PricingRoute,
   SignInRoute: SignInRouteWithChildren,
   SignUpRoute: SignUpRouteWithChildren,
+  SpaShellRoute: SpaShellRoute,
   AgentsAuthorizeRoute: AgentsAuthorizeRoute,
   CompareFrameioRoute: CompareFrameioRoute,
   CompareWipsterRoute: CompareWipsterRoute,

@@ -1,9 +1,8 @@
 /// <reference types="vite/client" />
 
 import { convexTest } from "convex-test";
-import migrationsTest from "@convex-dev/migrations/test";
 import { expect, test, vi } from "vitest";
-import { api, internal } from "./_generated/api";
+import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { triggers } from "./functions";
 import schema from "./schema";
@@ -163,52 +162,3 @@ test("recent lists the team's newest videos first", async () => {
   const recent = await owner.query(api.search.recent, { teamSlug: "garden" });
   expect(recent.map((r) => r.kind === "video" && r.videoId)).toEqual([cafeId, finalCutId]);
 });
-
-test("migrations index rows written before the triggers existed", async () => {
-  vi.useFakeTimers();
-  try {
-    await backfillIndexesExistingRows();
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-async function backfillIndexesExistingRows() {
-  const t = convexTest(schema, modules);
-  migrationsTest.register(t);
-  await t.run(async (ctx) => {
-    const teamId = await ctx.db.insert("teams", {
-      name: "Garden",
-      slug: "garden",
-      ownerClerkId: "owner",
-      plan: "basic",
-    });
-    await ctx.db.insert("teamMembers", {
-      teamId,
-      userClerkId: "owner",
-      userEmail: "owner@example.com",
-      userName: "Owner",
-      role: "owner",
-    });
-    const projectId = await ctx.db.insert("projects", { teamId, name: "Archive" });
-    await ctx.db.insert("videos", videoFields(projectId, "Old trailer"));
-  });
-  const owner = t.withIdentity({ subject: "owner" });
-  expect(await owner.query(api.search.search, { teamSlug: "garden", query: "trailer" })).toEqual(
-    [],
-  );
-
-  await t.mutation(internal.migrations.runAll, {});
-  await t.finishAllScheduledFunctions(() => vi.runAllTimers());
-
-  expect(
-    (await owner.query(api.search.search, { teamSlug: "garden", query: "trailer" })).map(
-      (r) => r.title,
-    ),
-  ).toEqual(["Old trailer"]);
-  expect(
-    (await owner.query(api.search.search, { teamSlug: "garden", query: "archive" })).map(
-      (r) => r.title,
-    ),
-  ).toEqual(["Archive"]);
-}

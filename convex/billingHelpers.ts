@@ -22,11 +22,6 @@ function hasText(value: string | undefined | null): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-export function normalizeStoredTeamPlan(plan: string): TeamPlan {
-  if (plan === "pro" || plan === "team") return "pro";
-  return "basic";
-}
-
 export function resolvePlanFromStripePriceId(
   stripePriceId: string | undefined | null,
 ): TeamPlan | null {
@@ -117,7 +112,7 @@ export async function getTeamSubscriptionState(ctx: BillingCtx, teamId: Id<"team
   const subscription = selectTeamSubscription(subscriptions, team.stripeSubscriptionId);
 
   const subscriptionPlan = resolvePlanFromStripePriceId(subscription?.priceId);
-  const plan = subscriptionPlan ?? normalizeStoredTeamPlan(team.plan);
+  const plan = subscriptionPlan ?? team.plan;
   const hasActiveSubscription = hasActiveTeamSubscriptionStatus(subscription?.status);
   // More than one means the team is being double billed and needs cleanup.
   const liveSubscriptionCount = subscriptions.filter((candidate) =>

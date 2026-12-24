@@ -119,19 +119,6 @@ function getDownloadUnavailableMessage(status: string) {
   }
 }
 
-function normalizeBucketKey(key: string): string {
-  if (key.startsWith("http://") || key.startsWith("https://")) {
-    try {
-      const pathname = new URL(key).pathname.replace(/^\/+/, "");
-      const bucketPrefix = `${BUCKET_NAME}/`;
-      return pathname.startsWith(bucketPrefix) ? pathname.slice(bucketPrefix.length) : pathname;
-    } catch {
-      return key;
-    }
-  }
-  return key;
-}
-
 async function buildSignedBucketObjectUrl(
   key: string,
   options?: {
@@ -140,12 +127,11 @@ async function buildSignedBucketObjectUrl(
     contentType?: string;
   },
 ): Promise<string> {
-  const normalizedKey = normalizeBucketKey(key);
   const s3 = getS3Client();
   const filename = options?.filename;
   const command = new GetObjectCommand({
     Bucket: BUCKET_NAME,
-    Key: normalizedKey,
+    Key: key,
     ResponseContentDisposition: filename ? `attachment; filename="${filename}"` : undefined,
     ResponseContentType: options?.contentType,
   });
