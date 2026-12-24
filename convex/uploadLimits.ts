@@ -5,7 +5,6 @@ export const MEBIBYTE = 1024 ** 2;
 
 export const MAX_VIDEO_FILE_SIZE_BYTES = 75 * GIBIBYTE;
 export const SINGLE_PUT_MAX_BYTES = 256 * MEBIBYTE;
-export const LEGACY_SINGLE_PUT_MAX_BYTES = 5 * GIBIBYTE;
 export const MULTIPART_PART_SIZE_BYTES = 64 * MEBIBYTE;
 
 export const PRESIGN_SINGLE_PUT_EXPIRES_SEC = 3600;
@@ -25,10 +24,6 @@ export function computePartCount(fileSize: number, partSize = MULTIPART_PART_SIZ
 
 export function usesMultipartUpload(fileSize: number) {
   return fileSize > SINGLE_PUT_MAX_BYTES;
-}
-
-export function isAboveLegacySinglePutMaxBytes(fileSize: number) {
-  return fileSize > LEGACY_SINGLE_PUT_MAX_BYTES;
 }
 
 export function assertVideoFileSizeAllowed(fileSize: number) {

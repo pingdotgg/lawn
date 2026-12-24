@@ -1,4 +1,5 @@
 import { useAction, useMutation } from "convex/react";
+import { ConvexError } from "convex/values";
 import { useCallback, useRef, useState } from "react";
 import { api } from "@convex/_generated/api";
 import { Id } from "@convex/_generated/dataModel";
@@ -16,6 +17,7 @@ import {
   getUploadErrorMessage,
   isProcessingRetryError,
   isResumableUploadError,
+  startProcessing,
   uploadVideoFile,
 } from "@/lib/videoUpload";
 
@@ -47,7 +49,7 @@ function createUploadId() {
 }
 
 function isMissingVideoError(error: unknown) {
-  return error instanceof Error && error.message.includes("Video not found");
+  return error instanceof ConvexError && error.data === "Video not found";
 }
 
 function createQueuedUpload(
@@ -83,7 +85,8 @@ export function useVideoUploadManager() {
   const abortVideoUpload = useAction(api.videoActions.abortVideoUpload);
   const [uploads, setUploads] = useState<ManagedUploadItem[]>([]);
   const uploadsRef = useRef<ManagedUploadItem[]>([]);
-  const claimedResumeVideoIdsRef = useRef(new Set<Id<"videos">>());
+  // Videos this tab is uploading to. A second copy of the same file must not resume into one.
+  const activeVideoIdsRef = useRef(new Set<Id<"videos">>());
   const uploadQueueRef = useRef<ReturnType<typeof createAsyncTaskQueue> | null>(null);
   uploadQueueRef.current ??= createAsyncTaskQueue(UPLOAD_FILE_CONCURRENCY);
   const uploadQueue = uploadQueueRef.current;
@@ -117,11 +120,11 @@ export function useVideoUploadManager() {
         if (abortController.signal.aborted) throw new Error("Upload cancelled");
 
         const existingResume =
-          resumeCandidate && !claimedResumeVideoIdsRef.current.has(resumeCandidate.videoId)
+          resumeCandidate && !activeVideoIdsRef.current.has(resumeCandidate.videoId)
             ? resumeCandidate
             : undefined;
         if (existingResume) {
-          claimedResumeVideoIdsRef.current.add(existingResume.videoId);
+          activeVideoIdsRef.current.add(existingResume.videoId);
         }
         return { fingerprint, existingResume };
       })().catch((error) => {
@@ -174,6 +177,7 @@ export function useVideoUploadManager() {
       try {
         if (!createdVideoId) {
           createdVideoId = await createVideoForIntent();
+          activeVideoIdsRef.current.add(createdVideoId);
         }
         if (abortController.signal.aborted) {
           throw new Error("Upload cancelled");
@@ -255,16 +259,14 @@ export function useVideoUploadManager() {
         try {
           await runUpload(createdVideoId, resumeSession);
         } catch (error) {
-          const staleResumeVideo =
-            Boolean(existingResume) &&
-            error instanceof Error &&
-            error.message.includes("Video not found");
-          if (!staleResumeVideo) {
+          if (!existingResume || !isMissingVideoError(error)) {
             throw error;
           }
 
           await deleteUploadResumeSession(createdVideoId);
+          activeVideoIdsRef.current.delete(createdVideoId);
           createdVideoId = await createVideoForIntent();
+          activeVideoIdsRef.current.add(createdVideoId);
           resumeSession = undefined;
           await runUpload(createdVideoId, resumeSession);
         }
@@ -336,9 +338,7 @@ export function useVideoUploadManager() {
         }
         return undefined;
       } finally {
-        if (existingResume) {
-          claimedResumeVideoIdsRef.current.delete(existingResume.videoId);
-        }
+        if (createdVideoId) activeVideoIdsRef.current.delete(createdVideoId);
       }
     },
     [
@@ -441,7 +441,7 @@ export function useVideoUploadManager() {
       );
 
       try {
-        await markUploadComplete({ videoId: upload.videoId });
+        await startProcessing(markUploadComplete, upload.videoId);
         await deleteUploadResumeSession(upload.videoId);
         updateUploads((prev) =>
           prev.map((item) =>

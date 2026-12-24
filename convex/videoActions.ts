@@ -39,7 +39,6 @@ import {
   STALE_UPLOAD_SWEEP_BATCH_SIZE,
   STALE_UPLOAD_THRESHOLD_MS,
   assertVideoFileSizeAllowed,
-  isAboveLegacySinglePutMaxBytes,
   usesMultipartUpload,
 } from "./uploadLimits";
 const ALLOWED_UPLOAD_CONTENT_TYPES = new Set([
@@ -283,6 +282,16 @@ async function requireVideoMemberAccess(
   return video;
 }
 
+async function getStoredObjectSize(key: string) {
+  try {
+    const head = await getS3Client().send(new HeadObjectCommand({ Bucket: BUCKET_NAME, Key: key }));
+    return head.ContentLength ?? null;
+  } catch (error) {
+    if (error instanceof Error && error.name === "NotFound") return null;
+    throw error;
+  }
+}
+
 async function deleteUploadedObject(key: string) {
   const s3 = getS3Client();
   await s3.send(
@@ -435,28 +444,13 @@ export const initiateVideoUpload = action({
 
     if (usesMultipartUpload(args.fileSize)) {
       if (
-        isAboveLegacySinglePutMaxBytes(args.fileSize) &&
         (video.status === "uploading" || video.status === "failed") &&
         video.s3Key &&
         !video.s3MultipartUploadId &&
         video.fileSize === args.fileSize
       ) {
-        const s3 = getS3Client();
-        try {
-          const head = await s3.send(
-            new HeadObjectCommand({
-              Bucket: BUCKET_NAME,
-              Key: video.s3Key,
-            }),
-          );
-          if (head.ContentLength === args.fileSize) {
-            return {
-              strategy: "already_uploaded" as const,
-              key: video.s3Key,
-            };
-          }
-        } catch {
-          // Fall through to start or resume a multipart upload.
+        if ((await getStoredObjectSize(video.s3Key)) === args.fileSize) {
+          return { strategy: "already_uploaded" as const, key: video.s3Key };
         }
       }
 
@@ -641,7 +635,7 @@ export const completeMultipartUpload = action({
         !Number.isFinite(contentLengthRaw) ||
         contentLengthRaw <= 0
       ) {
-        throw new Error("Uploaded video file not found or empty.");
+        throw new ConvexError("Uploaded video file not found or empty.");
       }
       assertVideoFileSizeAllowed(contentLengthRaw);
 
@@ -772,12 +766,11 @@ export const markUploadComplete = action({
   handler: async (ctx, args) => {
     const video = await requireVideoMemberAccess(ctx, args.videoId);
 
-    if (!video || !video.s3Key) {
-      throw new Error("Original bucket file not found for this video");
+    if (!video.s3Key) {
+      throw new ConvexError("The uploaded file is no longer stored. Upload it again.");
     }
-    if (video.status !== "uploading" && video.status !== "failed") {
-      throw new Error("Video is not waiting for upload processing.");
-    }
+    // A retry after a lost connection, where the first call had already gone through.
+    if (video.status === "processing" || video.status === "ready") return { success: true };
 
     try {
       const s3 = getS3Client();
@@ -793,7 +786,7 @@ export const markUploadComplete = action({
         !Number.isFinite(contentLengthRaw) ||
         contentLengthRaw <= 0
       ) {
-        throw new Error("Uploaded video file not found or empty.");
+        throw new ConvexError("Uploaded video file not found or empty.");
       }
       const contentLength = contentLengthRaw;
       assertVideoFileSizeAllowed(contentLength);
@@ -864,6 +857,19 @@ export const markUploadFailed = action({
   }),
   handler: async (ctx, args) => {
     const video = await requireVideoMemberAccess(ctx, args.videoId);
+
+    // A browser that lost its connection can report failure for an upload that finished.
+    // Never delete a complete file on its word: keep it so processing can be retried.
+    if (video.status !== "uploading") return { success: true };
+    if (video.s3Key && !video.s3MultipartUploadId) {
+      if ((await getStoredObjectSize(video.s3Key)) === video.fileSize) {
+        await ctx.runMutation(internal.videos.markAsFailed, {
+          videoId: args.videoId,
+          uploadError: "The file is uploaded, but processing didn't start.",
+        });
+        return { success: true };
+      }
+    }
 
     try {
       if (video.s3Key && video.s3MultipartUploadId) {
