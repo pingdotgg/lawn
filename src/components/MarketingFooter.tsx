@@ -25,6 +25,11 @@ export function MarketingFooter() {
                   Sign in
                 </Link>
               </li>
+              <li>
+                <a href="/skill.md" className="transition-colors hover:text-[#7cb87c]">
+                  Agent guide
+                </a>
+              </li>
             </ul>
           </div>
           <div>

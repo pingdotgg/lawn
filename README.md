@@ -14,8 +14,24 @@ I don't know how much time I'll have to maintain this long term, so I decided to
 
 My team is using lawn every day already. We intend to continue, and we intend to keep adding things we need throughout.
 
+## CLI and agents
+
+You can drive lawn from a terminal or coding agent with the `lawn` CLI:
+
+```sh
+curl -fsSL https://lawn.video/install.sh | sh
+lawn login
+```
+
+Works on macOS and Linux (including WSL) and installs to `~/.local/bin`. `lawn login` prints an approval URL you open in your browser to grant full or read-only access.
+
+For chat apps and other MCP clients, connect to the hosted MCP server at `https://lawn.video/mcp` (OAuth sign-in). Local uploads need the CLI.
+
+Read the [agent guide](https://lawn.video/skill.md) (also available via `lawn skill`) for commands and usage, or [docs/agents.md](docs/agents.md) for how it works under the hood.
+
 ## Docs
 
 - [Setup](docs/setup.md)
 - [Deployment](docs/deployment.md)
 - [Philosophy](docs/philosophy.md)
+- [Agents](docs/agents.md)
