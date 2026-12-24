@@ -1,7 +1,7 @@
 import presenceTest from "@convex-dev/presence/test";
 import { expect, test } from "vitest";
-import { api } from "./_generated/api";
-import { createTest, insertVideo, seedTeam } from "./test.setup";
+import { api, components } from "./_generated/api";
+import { createTest, insertVideo, seedTeam, seedVideo } from "./test.setup";
 
 test("project presence is authorized and strictly bounded to requested videos", async () => {
   const t = createTest();
@@ -61,4 +61,26 @@ test("project presence is authorized and strictly bounded to requested videos", 
       videoIds: [],
     }),
   ).rejects.toThrow("Not a team member");
+});
+
+test("a watcher whose stored data does not fit is listed under a fallback name", async () => {
+  const t = createTest();
+  presenceTest.register(t);
+  const { videoId } = await seedVideo(t);
+  const { roomToken } = await t
+    .withIdentity({ subject: "owner" })
+    .mutation(api.videoPresence.heartbeat, { videoId, sessionId: "member", clientId: "client" });
+  const roomId = `video:${videoId}`;
+  await t.run(async (ctx) => {
+    const guest = { roomId, userId: "guest:abcdef", sessionId: "guest" };
+    await ctx.runMutation(components.presence.public.heartbeat, guest);
+    await ctx.runMutation(components.presence.public.updateRoomUser, {
+      roomId,
+      userId: "clerk:owner",
+      data: { kind: "member", name: "Owner" },
+    });
+  });
+
+  const watchers = await t.query(api.videoPresence.list, { roomToken });
+  expect(watchers.map(({ data }) => data?.displayName).sort()).toEqual(["Guest ABCD", "Member"]);
 });

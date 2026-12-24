@@ -34,6 +34,8 @@ import { syncFolderEntry, syncVideoEntry } from "./searchEntries";
 // these triggers see all writes to `projects` and `videos`.
 export const triggers = new Triggers<DataModel>();
 
+const LATE_UPLOAD_DELETION_DELAY_MS = 24 * 60 * 60 * 1000;
+
 triggers.register("projects", async (ctx, change) => {
   if (change.operation === "update" && change.oldDoc.name === change.newDoc.name) return;
   await syncFolderEntry(ctx, change.id, change.newDoc);
@@ -52,13 +54,24 @@ triggers.register("videos", async (ctx, change) => {
   await syncVideoEntry(ctx, change.id, change.newDoc);
 });
 
-// Covers every way a video can go: one video, a version, a folder or a whole team. Queued in a
-// table because one transaction can delete more videos than it may schedule jobs (1,000).
-triggers.register("videos", async (ctx, change) => {
-  if (change.operation !== "delete") return;
-  const { s3Key, s3MultipartUploadId, muxAssetId } = change.oldDoc;
+// A video owns the file and Mux asset it points at. Media it stops pointing at is deleted, whether
+// the video got a new file, gave up its upload, or is gone (alone or with its folder or team).
+// Queued in a table because one transaction can delete more videos than it may schedule jobs (1,000).
+triggers.register("videos", async (ctx, { oldDoc, newDoc }) => {
+  if (!oldDoc) return;
+  const s3Key = oldDoc.s3Key === newDoc?.s3Key ? undefined : oldDoc.s3Key;
+  const muxAssetId = oldDoc.muxAssetId === newDoc?.muxAssetId ? undefined : oldDoc.muxAssetId;
   if (!s3Key && !muxAssetId) return;
-  await ctx.db.insert("mediaDeletions", { s3Key, s3MultipartUploadId, muxAssetId });
+
+  const file = { s3Key, s3MultipartUploadId: s3Key && oldDoc.s3MultipartUploadId };
+  await ctx.db.insert("mediaDeletions", { ...file, muxAssetId });
+  if (s3Key && oldDoc.status === "uploading") {
+    // The browser may still be sending this file, and it can land after the first deletion.
+    await ctx.db.insert("mediaDeletions", {
+      ...file,
+      notBefore: Date.now() + LATE_UPLOAD_DELETION_DELAY_MS,
+    });
+  }
 });
 
 // --- Public builders --------------------------------------------------------

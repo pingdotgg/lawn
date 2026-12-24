@@ -1,7 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
 import { ConvexError } from "convex/values";
 import { components } from "./_generated/api";
-import { Id } from "./_generated/dataModel";
+import { Doc, Id } from "./_generated/dataModel";
 import { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { GIBIBYTE } from "./uploadLimits";
 
@@ -120,6 +120,13 @@ export async function getTeamSubscriptionState(ctx: BillingCtx, teamId: Id<"team
   return { team, subscription, plan, hasActiveSubscription, liveSubscriptionCount };
 }
 
+/** What a video counts towards its team's storage. A failed video counts while its file is kept. */
+export function getVideoStorageBytes(video: Doc<"videos">) {
+  if (video.status === "failed" && !video.s3Key) return 0;
+  if (typeof video.fileSize !== "number" || !Number.isFinite(video.fileSize)) return 0;
+  return Math.max(0, video.fileSize);
+}
+
 export async function getTeamStorageUsedBytes(ctx: BillingCtx, teamId: Id<"teams">) {
   const projects = await ctx.db
     .query("projects")
@@ -138,10 +145,7 @@ export async function getTeamStorageUsedBytes(ctx: BillingCtx, teamId: Id<"teams
   let total = 0;
   for (const videos of videosByProject) {
     for (const video of videos) {
-      if (video.status === "failed") continue;
-      if (typeof video.fileSize === "number" && Number.isFinite(video.fileSize)) {
-        total += video.fileSize;
-      }
+      total += getVideoStorageBytes(video);
     }
   }
 

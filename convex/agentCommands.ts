@@ -242,9 +242,9 @@ async function threadRoot(
 const PENDING_UPLOAD_MESSAGE =
   "This video is not waiting for an upload. Use version to upload a new cut of it.";
 
-// The storage actions reset or remove a video's file. That is right for an
-// upload in flight and never for a video that already finished, so every
-// upload command checks first.
+// Resuming, sending parts and aborting are only for an upload in flight. The
+// storage actions refuse them for a finished video too, but this names the way
+// forward.
 async function requirePendingUpload(
   ctx: ActionCtx,
   agent: Agent,
@@ -949,20 +949,24 @@ export const commands: Record<string, AgentCommand> = {
         .optional(),
     }),
     run: async (ctx, agent, input) => {
-      const pending = await requirePendingUpload(ctx, agent, input.video, ["uploading", "failed"]);
+      const details = await ctx.runQuery(internal.agentApi.videosGet, {
+        ...as(agent),
+        videoId: input.video,
+      });
 
       // Two steps, and either can be the one that failed last time. Assembly
       // runs only while the multipart session is still open, so repeating this
-      // command after it succeeded goes straight to processing.
+      // command after it succeeded goes straight to processing, which does
+      // nothing for a video that already started.
       // A failed upload can have been rolled back, which removes its file.
       // Then there is nothing to process until it is uploaded again.
-      if (!pending.s3Key) {
+      if (!details.s3Key && (details.status === "uploading" || details.status === "failed")) {
         throw fail(
           409,
           "This upload's file is no longer stored. Upload it again with upload --resume.",
         );
       }
-      if (pending.s3MultipartUploadId) {
+      if (details.s3MultipartUploadId) {
         if (!input.parts) {
           throw fail(
             409,

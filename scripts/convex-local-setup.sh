@@ -38,9 +38,12 @@ fi
 
 # Pick ports. In Conductor each worktree gets a 10-port range from CONDUCTOR_PORT;
 # use +1/+2 for the local backend (the Vite dev server takes CONDUCTOR_PORT).
+# CONVEX_LOCAL_CLOUD_PORT and CONVEX_LOCAL_SITE_PORT override that.
 convex_flags=(--once --tail-logs disable)
-if [ -n "${CONDUCTOR_PORT:-}" ]; then
-  convex_flags+=(--local-cloud-port "$((CONDUCTOR_PORT + 1))" --local-site-port "$((CONDUCTOR_PORT + 2))")
+cloud_port="${CONVEX_LOCAL_CLOUD_PORT:-${CONDUCTOR_PORT:+$((CONDUCTOR_PORT + 1))}}"
+if [ -n "$cloud_port" ]; then
+  site_port="${CONVEX_LOCAL_SITE_PORT:-$((cloud_port + 1))}"
+  convex_flags+=(--local-cloud-port "$cloud_port" --local-site-port "$site_port")
 fi
 
 echo "convex-local-setup: configuring anonymous local deployment..."

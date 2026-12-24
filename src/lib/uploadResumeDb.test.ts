@@ -4,6 +4,7 @@ import type { Id } from "@convex/_generated/dataModel";
 import {
   uploadCreationIntentsMatch,
   type MultipartUploadResumeSession,
+  type UploadCreationIntent,
 } from "@/lib/uploadResumeDb";
 
 function session(overrides: Partial<MultipartUploadResumeSession>): MultipartUploadResumeSession {
@@ -12,7 +13,6 @@ function session(overrides: Partial<MultipartUploadResumeSession>): MultipartUpl
     creationIntent: { kind: "standalone", projectId: "project_1" as Id<"projects"> },
     fileFingerprint: "fingerprint",
     uploadId: "upload",
-    completedParts: [],
     updatedAt: Date.now(),
     ...overrides,
   };
@@ -70,4 +70,19 @@ test("standalone and version upload intents cannot cross-resume", () => {
     }),
     false,
   );
+});
+
+test("records without a usable intent never match and never throw", () => {
+  const projectId = "project_1" as Id<"projects">;
+  const id = "video_stack" as Id<"videos">;
+  const incomplete = { kind: "version", sourceVideoId: id } as UploadCreationIntent;
+  for (const creationIntent of [undefined, incomplete]) {
+    const stored = session({ creationIntent });
+    for (const intent of [
+      { kind: "standalone", projectId },
+      { kind: "version", sourceVideoId: id, versionStackId: id },
+    ] satisfies UploadCreationIntent[]) {
+      assert.equal(uploadCreationIntentsMatch(stored, intent), false);
+    }
+  }
 });

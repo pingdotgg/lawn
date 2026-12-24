@@ -24,12 +24,14 @@ import {
   abortMultipartUploadSession,
   completeMultipartUploadSession,
   createMultipartUploadSession,
+  isMissingUploadError,
   listMultipartUploadsInitiatedBefore,
   listMultipartUploadedParts,
   signMultipartUploadParts,
   type UploadedPartInfo,
 } from "./s3Multipart";
 import {
+  ALREADY_UPLOADED_ERROR,
   MAX_SIGN_PARTS_BATCH,
   MULTIPART_PART_SIZE_BYTES,
   ORPHANED_MULTIPART_SWEEP_BATCH_SIZE,
@@ -37,6 +39,7 @@ import {
   PRESIGN_SINGLE_PUT_EXPIRES_SEC,
   STALE_UPLOAD_SWEEP_BATCH_SIZE,
   STALE_UPLOAD_THRESHOLD_MS,
+  UNPROCESSED_FILE_ERROR,
   UPLOAD_CONTENT_TYPES,
   assertVideoFileSizeAllowed,
   usesMultipartUpload,
@@ -44,7 +47,6 @@ import {
 const ALLOWED_UPLOAD_CONTENT_TYPES = new Set<string>(UPLOAD_CONTENT_TYPES);
 const MUX_STATUS_SWEEP_BATCH_SIZE = 10;
 const MEDIA_DELETION_CONCURRENCY = 5;
-const MAX_ACTION_DURATION_MS = 10 * 60 * 1000;
 
 function getExtensionFromKey(key: string, fallback = "mp4") {
   const ext = key.split(".").pop();
@@ -136,8 +138,10 @@ function normalizeContentType(contentType: string | null | undefined): string {
   return contentType.split(";")[0].trim().toLowerCase();
 }
 
-function isAllowedUploadContentType(contentType: string): boolean {
-  return ALLOWED_UPLOAD_CONTENT_TYPES.has(contentType);
+function assertUploadContentTypeAllowed(contentType: string) {
+  if (!ALLOWED_UPLOAD_CONTENT_TYPES.has(contentType)) {
+    throw new ConvexError("Unsupported video format. Allowed: mp4, m4v, mov, webm, mkv.");
+  }
 }
 
 function validateUploadRequestOrThrow(args: { fileSize: number; contentType: string }) {
@@ -148,9 +152,7 @@ function validateUploadRequestOrThrow(args: { fileSize: number; contentType: str
   assertVideoFileSizeAllowed(args.fileSize);
 
   const normalizedContentType = normalizeContentType(args.contentType);
-  if (!isAllowedUploadContentType(normalizedContentType)) {
-    throw new ConvexError("Unsupported video format. Allowed: mp4, m4v, mov, webm, mkv.");
-  }
+  assertUploadContentTypeAllowed(normalizedContentType);
 
   return normalizedContentType;
 }
@@ -204,19 +206,6 @@ function canResumeMultipartUpload(video: Doc<"videos">, fileSize: number) {
   );
 }
 
-function shouldDeleteUploadedObjectOnFailure(error: unknown): error is Error {
-  if (!(error instanceof Error)) {
-    return false;
-  }
-
-  return (
-    error.message.includes("Unsupported video format") ||
-    error.message.includes("Video file is too large") ||
-    error.message.includes("Uploaded video file not found") ||
-    error.message.includes("Storage limit reached")
-  );
-}
-
 // Actions authorize through queries. A browser session's identity follows the
 // nested call on its own. An agent's does not, so the verified connection id is
 // passed explicitly and the agent twin re-resolves the actor from it.
@@ -242,17 +231,69 @@ async function requireVideoMemberAccess(
 }
 
 function isMissingObjectError(error: unknown) {
-  return error instanceof Error && error.name === "NotFound";
+  if (!(error instanceof Error)) return false;
+  const { $metadata } = error as { $metadata?: { httpStatusCode?: number } };
+  return (
+    error.name === "NotFound" || error.name === "NoSuchKey" || $metadata?.httpStatusCode === 404
+  );
 }
 
-async function getStoredObjectSize(key: string) {
+/** Reads a stored file's size and type. Returns null when there is no such file. */
+async function headStoredObject(key: string) {
   try {
     const head = await getS3Client().send(new HeadObjectCommand({ Bucket: BUCKET_NAME, Key: key }));
-    return head.ContentLength ?? null;
+    if (head.ContentLength === undefined) throw new Error("Storage did not report the file size.");
+    return { size: head.ContentLength, contentType: head.ContentType };
   } catch (error) {
     if (isMissingObjectError(error)) return null;
     throw error;
   }
+}
+
+// A multipart file appears at its key only once it is assembled, so this never matches a partial
+// upload.
+async function isCompletelyStored(video: { s3Key?: string; fileSize?: number }) {
+  if (!video.s3Key) return false;
+  const stored = await headStoredObject(video.s3Key);
+  return stored !== null && stored.size === video.fileSize;
+}
+
+/**
+ * Checks a stored file and records its real size and type. This is the only place that rejects a
+ * file for good. Every other error leaves it stored. Returns false when the video moved on.
+ */
+async function acceptStoredObject(
+  ctx: ActionCtx,
+  file: { videoId: Id<"videos">; s3Key: string; contentType?: string },
+  proof: { s3Key: string } | { attempt: number },
+): Promise<boolean> {
+  const stored = await headStoredObject(file.s3Key);
+  const contentType = normalizeContentType(stored?.contentType ?? file.contentType);
+  try {
+    if (!stored || stored.size <= 0) {
+      throw new ConvexError("Uploaded video file not found or empty.");
+    }
+    assertVideoFileSizeAllowed(stored.size);
+    assertUploadContentTypeAllowed(contentType);
+  } catch (error) {
+    await ctx.runMutation(internal.videos.finalizeAbandonedUpload, {
+      videoId: file.videoId,
+      uploadError: getUserMessage(error) ?? "The uploaded file cannot be used.",
+      ...proof,
+    });
+    throw error;
+  }
+
+  return await ctx.runMutation(internal.videos.reconcileUploadedObjectMetadata, {
+    videoId: file.videoId,
+    fileSize: stored.size,
+    contentType,
+    ...proof,
+  });
+}
+
+function getUserMessage(error: unknown) {
+  return error instanceof ConvexError && typeof error.data === "string" ? error.data : undefined;
 }
 
 async function deleteUploadedObject(key: string) {
@@ -263,26 +304,6 @@ async function deleteUploadedObject(key: string) {
       Key: key,
     }),
   );
-}
-
-async function abandonUpload(ctx: ActionCtx, video: Doc<"videos">, uploadError: string) {
-  try {
-    if (video.s3Key && video.s3MultipartUploadId) {
-      await abortMultipartUploadSession({
-        key: video.s3Key,
-        uploadId: video.s3MultipartUploadId,
-      });
-    } else if (video.s3Key) {
-      await deleteUploadedObject(video.s3Key);
-    }
-  } catch (error) {
-    console.error("Failed to clean up abandoned upload storage", video._id, uploadError, error);
-  }
-
-  await ctx.runMutation(internal.videos.finalizeAbandonedUpload, {
-    videoId: video._id,
-    uploadError,
-  });
 }
 
 function buildPublicPlaybackSession(playbackId: string): { url: string; posterUrl: string } {
@@ -420,46 +441,50 @@ export const initiateVideoUpload = action({
       fileSize: args.fileSize,
       contentType: args.contentType,
     });
+    if (video.status === "processing" || video.status === "ready") {
+      // The same file again, from a client that never heard that its upload succeeded.
+      if (video.s3Key && video.fileSize === args.fileSize) {
+        return { strategy: "already_uploaded" as const, key: video.s3Key };
+      }
+      throw new ConvexError(ALREADY_UPLOADED_ERROR);
+    }
     await ctx.runQuery(internal.videos.assertVideoUploadAllowed, {
       videoId: args.videoId,
       fileSize: args.fileSize,
     });
 
     if (usesMultipartUpload(args.fileSize)) {
-      if (
-        (video.status === "uploading" || video.status === "failed") &&
-        video.s3Key &&
-        !video.s3MultipartUploadId &&
-        video.fileSize === args.fileSize
-      ) {
-        if ((await getStoredObjectSize(video.s3Key)) === args.fileSize) {
-          return { strategy: "already_uploaded" as const, key: video.s3Key };
-        }
-      }
-
       if (canResumeMultipartUpload(video, args.fileSize)) {
         const uploadedParts = await listMultipartUploadedParts({
           key: video.s3Key!,
           uploadId: video.s3MultipartUploadId!,
+        }).catch((error: unknown) => {
+          if (!isMissingUploadError(error)) throw error;
+          return null;
         });
-        await ctx.runMutation(internal.videos.touchUploadActivity, {
-          videoId: args.videoId,
-        });
-        return {
-          strategy: "multipart" as const,
-          key: video.s3Key!,
-          uploadId: video.s3MultipartUploadId!,
-          partSizeBytes: video.s3MultipartPartSizeBytes!,
-          partCount: video.s3MultipartPartCount!,
-          uploadedParts,
-        };
+        if (uploadedParts) {
+          await ctx.runMutation(internal.videos.touchUploadActivity, {
+            videoId: args.videoId,
+          });
+          return {
+            strategy: "multipart" as const,
+            key: video.s3Key!,
+            uploadId: video.s3MultipartUploadId!,
+            partSizeBytes: video.s3MultipartPartSizeBytes!,
+            partCount: video.s3MultipartPartCount!,
+            uploadedParts,
+          };
+        }
       }
 
-      if (video.s3Key && video.s3MultipartUploadId) {
-        await abortMultipartUploadSession({
-          key: video.s3Key,
-          uploadId: video.s3MultipartUploadId,
-        });
+      if (video.s3Key && video.fileSize === args.fileSize && (await isCompletelyStored(video))) {
+        if (video.s3MultipartUploadId) {
+          await ctx.runMutation(internal.videos.clearMultipartUploadId, {
+            videoId: args.videoId,
+            s3Key: video.s3Key,
+          });
+        }
+        return { strategy: "already_uploaded" as const, key: video.s3Key };
       }
 
       const key = buildVideoObjectKey(args.videoId, args.filename);
@@ -568,6 +593,12 @@ export const completeMultipartUpload = action({
   handler: async (ctx, args) => {
     const video = await requireVideoMemberAccess(ctx, args.videoId);
 
+    // A repeat of a call whose reply was lost.
+    if (video.status === "processing" || video.status === "ready") return { success: true };
+    if (video.s3Key && !video.s3MultipartUploadId && (await isCompletelyStored(video))) {
+      return { success: true };
+    }
+
     if (
       !video.s3Key ||
       !video.s3MultipartUploadId ||
@@ -590,64 +621,34 @@ export const completeMultipartUpload = action({
       partCount,
     );
 
-    let completed = false;
     try {
       await completeMultipartUploadSession({
         key: video.s3Key,
         uploadId: video.s3MultipartUploadId,
         parts: normalizedParts,
       });
-      completed = true;
-
-      const s3 = getS3Client();
-      const head = await s3.send(
-        new HeadObjectCommand({
-          Bucket: BUCKET_NAME,
-          Key: video.s3Key,
-        }),
-      );
-      const contentLengthRaw = head.ContentLength;
-      if (
-        typeof contentLengthRaw !== "number" ||
-        !Number.isFinite(contentLengthRaw) ||
-        contentLengthRaw <= 0
-      ) {
-        throw new ConvexError("Uploaded video file not found or empty.");
-      }
-      assertVideoFileSizeAllowed(contentLengthRaw);
-
-      const normalizedContentType = normalizeContentType(head.ContentType ?? video.contentType);
-      if (!isAllowedUploadContentType(normalizedContentType)) {
-        throw new ConvexError("Unsupported video format. Allowed: mp4, m4v, mov, webm, mkv.");
-      }
-
-      await ctx.runMutation(internal.videos.reconcileUploadedObjectMetadata, {
-        videoId: args.videoId,
-        fileSize: contentLengthRaw,
-        contentType: normalizedContentType,
-      });
-
-      await ctx.runMutation(internal.videos.clearMultipartUploadId, {
-        videoId: args.videoId,
-      });
     } catch (error) {
-      try {
-        if (completed) {
-          await deleteUploadedObject(video.s3Key);
-        } else {
-          await abortMultipartUploadSession({
-            key: video.s3Key,
-            uploadId: video.s3MultipartUploadId,
-          });
-        }
-      } catch {
-        // Preserve the original completion, validation, or reconciliation failure.
-      }
+      // An earlier call can have assembled the file and then failed.
+      if (!isMissingUploadError(error) || !(await isCompletelyStored(video))) throw error;
+    }
 
-      await ctx.runMutation(internal.videos.finalizeAbandonedUpload, {
-        videoId: args.videoId,
-        uploadError: error instanceof Error ? error.message : "Upload failed after completion.",
-      });
+    const proof = { s3Key: video.s3Key };
+    try {
+      // When the video moved on, `markUploadComplete` is the one that says so.
+      await acceptStoredObject(
+        ctx,
+        { videoId: args.videoId, s3Key: video.s3Key, contentType: video.contentType },
+        proof,
+      );
+    } catch (error) {
+      const uploadError = getUserMessage(error);
+      if (uploadError) {
+        await ctx.runMutation(internal.videos.markAsFailed, {
+          videoId: args.videoId,
+          uploadError,
+          ...proof,
+        });
+      }
       throw error;
     }
 
@@ -664,8 +665,11 @@ export const abortVideoUpload = action({
   }),
   handler: async (ctx, args) => {
     const video = await requireVideoMemberAccess(ctx, args.videoId);
-
-    await abandonUpload(ctx, video, "Upload cancelled.");
+    await ctx.runMutation(internal.videos.finalizeAbandonedUpload, {
+      videoId: args.videoId,
+      s3Key: video.s3Key,
+      uploadError: "Upload cancelled.",
+    });
 
     return { success: true };
   },
@@ -679,82 +683,35 @@ export const markUploadComplete = action({
     success: v.boolean(),
   }),
   handler: async (ctx, args) => {
-    const video = await requireVideoMemberAccess(ctx, args.videoId);
+    await requireVideoMemberAccess(ctx, args.videoId);
 
-    if (!video.s3Key) {
-      throw new ConvexError("The uploaded file is no longer stored. Upload it again.");
-    }
-    // A retry after a lost connection, where the first call had already gone through.
-    if (video.status === "ready") return { success: true };
-    if (video.status === "processing") {
-      if (video.muxAssetId) return { success: true };
-      // Another call may still be creating the asset. Past an action's time limit, it died.
-      if (Date.now() - (video.uploadUpdatedAt ?? 0) < MAX_ACTION_DURATION_MS) {
-        throw new Error("Processing is still starting.");
-      }
-    }
+    const claim = await ctx.runMutation(internal.videos.claimProcessing, args);
+    if (!claim) return { success: true };
+    const proof = { attempt: claim.attempt };
 
     try {
-      const s3 = getS3Client();
-      const head = await s3
-        .send(new HeadObjectCommand({ Bucket: BUCKET_NAME, Key: video.s3Key }))
-        .catch((error: unknown) => {
-          if (!isMissingObjectError(error)) throw error;
-          throw new ConvexError("Uploaded video file not found or empty.");
-        });
-      const contentLengthRaw = head.ContentLength;
-      if (
-        typeof contentLengthRaw !== "number" ||
-        !Number.isFinite(contentLengthRaw) ||
-        contentLengthRaw <= 0
-      ) {
-        throw new ConvexError("Uploaded video file not found or empty.");
-      }
-      const contentLength = contentLengthRaw;
-      assertVideoFileSizeAllowed(contentLength);
-
-      const normalizedContentType = normalizeContentType(head.ContentType ?? video.contentType);
-      if (!isAllowedUploadContentType(normalizedContentType)) {
-        throw new ConvexError("Unsupported video format. Allowed: mp4, m4v, mov, webm, mkv.");
+      if (!(await acceptStoredObject(ctx, { ...args, ...claim }, proof))) {
+        throw new Error("The video changed while processing was starting.");
       }
 
-      await ctx.runMutation(internal.videos.reconcileUploadedObjectMetadata, {
-        videoId: args.videoId,
-        fileSize: contentLength,
-        contentType: normalizedContentType,
-      });
-
-      await ctx.runMutation(internal.videos.markAsProcessing, {
-        videoId: args.videoId,
-      });
-
-      const ingestUrl = await buildSignedBucketObjectUrl(video.s3Key, {
+      const ingestUrl = await buildSignedBucketObjectUrl(claim.s3Key, {
         expiresIn: 60 * 60 * 24,
       });
       const asset = await createMuxAssetFromInputUrl(args.videoId, ingestUrl);
-      if (asset.id) {
-        await ctx.runMutation(internal.videos.setMuxAssetReference, {
-          videoId: args.videoId,
-          muxAssetId: asset.id,
-        });
-      }
+      const linked = await ctx.runMutation(internal.videos.setMuxAssetReference, {
+        videoId: args.videoId,
+        muxAssetId: asset.id,
+        ...proof,
+      });
+      if (!linked) throw new Error("The video changed while processing was starting.");
     } catch (error) {
-      if (shouldDeleteUploadedObjectOnFailure(error)) {
-        try {
-          await deleteUploadedObject(video.s3Key);
-        } catch {
-          // No-op: preserve original processing failure.
-        }
-        await ctx.runMutation(internal.videos.finalizeAbandonedUpload, {
-          videoId: args.videoId,
-          uploadError: error.message,
-        });
-        throw error;
-      }
+      const userMessage = getUserMessage(error);
       await ctx.runMutation(internal.videos.markAsFailed, {
         videoId: args.videoId,
-        uploadError: "Mux ingest failed after upload.",
+        uploadError: userMessage ?? "Mux ingest failed after upload.",
+        ...proof,
       });
+      if (userMessage) throw error;
       throw new Error("Mux ingest failed after upload. Retry processing without re-uploading.");
     }
 
@@ -772,55 +729,58 @@ export const markUploadFailed = action({
   handler: async (ctx, args) => {
     const video = await requireVideoMemberAccess(ctx, args.videoId);
 
+    if (video.status !== "uploading") return { success: true };
+
+    const report = { videoId: args.videoId, s3Key: video.s3Key };
     // A browser that lost its connection can report failure for an upload that finished.
     // Never delete a complete file on its word: keep it so processing can be retried.
-    if (video.status !== "uploading") return { success: true };
-    if (video.s3Key && !video.s3MultipartUploadId) {
-      if ((await getStoredObjectSize(video.s3Key)) === video.fileSize) {
-        await ctx.runMutation(internal.videos.markAsFailed, {
-          videoId: args.videoId,
-          uploadError: "The file is uploaded, but processing didn't start.",
-        });
-        return { success: true };
-      }
+    if (await isCompletelyStored(video)) {
+      await ctx.runMutation(internal.videos.markAsFailed, {
+        ...report,
+        uploadError: UNPROCESSED_FILE_ERROR,
+      });
+    } else {
+      await ctx.runMutation(internal.videos.finalizeAbandonedUpload, {
+        ...report,
+        uploadError: "Upload failed before Mux could process the asset.",
+      });
     }
-
-    await abandonUpload(ctx, video, "Upload failed before Mux could process the asset.");
 
     return { success: true };
   },
 });
 
-async function deleteStoredMedia(media: Doc<"mediaDeletions">) {
-  const { s3Key, s3MultipartUploadId, muxAssetId } = media;
-  // Every step treats "already gone" as success, so a retry can repeat all of them.
-  const results = await Promise.allSettled([
-    muxAssetId ? deleteMuxAsset(muxAssetId) : undefined,
-    s3Key && s3MultipartUploadId
-      ? abortMultipartUploadSession({ key: s3Key, uploadId: s3MultipartUploadId })
-      : undefined,
-    s3Key ? deleteUploadedObject(s3Key) : undefined,
-  ]);
-  const failure = results.find((result) => result.status === "rejected");
-  if (failure) throw failure.reason;
+// Every step treats "already gone" as success, so a retry can repeat all of them.
+async function deleteStoredFile({ s3Key, s3MultipartUploadId }: Doc<"mediaDeletions">) {
+  if (!s3Key) return;
+  if (s3MultipartUploadId) {
+    await abortMultipartUploadSession({ key: s3Key, uploadId: s3MultipartUploadId });
+  }
+  await deleteUploadedObject(s3Key);
 }
 
 export const sweepMediaDeletions = internalAction({
   args: {},
   returns: v.null(),
   handler: async (ctx) => {
-    const queued = await ctx.runQuery(internal.videos.listMediaDeletions, {});
+    const queued = await ctx.runQuery(internal.videos.listMediaDeletions, { now: Date.now() });
     for (let start = 0; start < queued.length; start += MEDIA_DELETION_CONCURRENCY) {
       await Promise.all(
         queued.slice(start, start + MEDIA_DELETION_CONCURRENCY).map(async (media) => {
-          let deleted = true;
-          try {
-            await deleteStoredMedia(media);
-          } catch (error) {
-            deleted = false;
-            console.error("Failed to delete stored media, will retry", media, error);
+          const [file, mux] = await Promise.allSettled([
+            deleteStoredFile(media),
+            media.muxAssetId ? deleteMuxAsset(media.muxAssetId) : undefined,
+          ]);
+          for (const result of [file, mux]) {
+            if (result.status === "rejected") {
+              console.error("Failed to delete stored media, will retry", media, result.reason);
+            }
           }
-          await ctx.runMutation(internal.videos.finishMediaDeletion, { id: media._id, deleted });
+          await ctx.runMutation(internal.videos.finishMediaDeletion, {
+            id: media._id,
+            fileDeleted: file.status === "fulfilled",
+            muxDeleted: mux.status === "fulfilled",
+          });
         }),
       );
     }
@@ -842,23 +802,13 @@ export const sweepStaleUploads = internalAction({
     let reclaimed = 0;
 
     for (const candidate of candidates) {
-      const claimed = await ctx.runMutation(internal.videos.claimStaleUpload, {
-        videoId: candidate.videoId,
-        cutoff,
-      });
-      if (!claimed) continue;
-
       try {
-        if (claimed.storage.kind === "multipart") {
-          await abortMultipartUploadSession({
-            key: claimed.storage.key,
-            uploadId: claimed.storage.uploadId,
-          });
-        } else if (claimed.storage.kind === "object") {
-          await deleteUploadedObject(claimed.storage.key);
-        }
-
-        reclaimed += 1;
+        const claimed = await ctx.runMutation(internal.videos.claimStaleUpload, {
+          videoId: candidate.videoId,
+          cutoff,
+          isStored: await isCompletelyStored(candidate),
+        });
+        if (claimed) reclaimed += 1;
       } catch (error) {
         console.error("Failed to reclaim stale upload", candidate.videoId, error);
       }

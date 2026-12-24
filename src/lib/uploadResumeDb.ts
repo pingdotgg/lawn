@@ -21,7 +21,6 @@ export type MultipartUploadResumeSession = {
   creationIntent: UploadCreationIntent;
   fileFingerprint: string;
   uploadId: string;
-  completedParts: Array<{ partNumber: number; etag: string }>;
   updatedAt: number;
 };
 
@@ -30,6 +29,8 @@ export function uploadCreationIntentsMatch(
   intent: UploadCreationIntent,
 ) {
   const sessionIntent = session.creationIntent;
+  // Browsers can still hold records an older release stored without these fields.
+  if (!sessionIntent) return false;
   if (sessionIntent.kind === "standalone") {
     return intent.kind === "standalone" && sessionIntent.projectId === intent.projectId;
   }

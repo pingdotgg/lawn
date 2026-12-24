@@ -20,6 +20,7 @@ import {
 } from "@/components/videos/VideoWorkflowStatusControl";
 import { cn, formatDuration } from "@/lib/utils";
 import { buildCommentsCsv, buildCommentsCsvFilename } from "@/lib/commentCsv";
+import { getUploadErrorMessage } from "@/lib/videoUpload";
 import { triggerTextDownload } from "@/lib/download";
 import { useVideoPresence } from "@/lib/useVideoPresence";
 import { useSidebarCollapsed } from "@/lib/useSidebarCollapsed";
@@ -296,8 +297,7 @@ export default function VideoPage() {
   const { requestVersionUpload } = useDashboardUploadContext();
 
   const [currentTime, setCurrentTime] = useState(0);
-  const [isEditingTitle, setIsEditingTitle] = useState(false);
-  const [editedTitle, setEditedTitle] = useState("");
+  const [titleEdit, setTitleEdit] = useState<{ videoId: Id<"videos">; title: string } | null>(null);
   const [highlightedCommentId, setHighlightedCommentId] = useState<Id<"comments"> | undefined>();
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
   const [mobileCommentsOpen, setMobileCommentsOpen] = useState(false);
@@ -458,7 +458,10 @@ export default function VideoPage() {
 
   useEffect(() => {
     setCurrentTime(0);
-    setIsEditingTitle(false);
+    // The id is briefly undefined whenever the page's context reloads. Keep an unfinished title.
+    if (resolvedVideoId) {
+      setTitleEdit((edit) => (edit?.videoId === resolvedVideoId ? edit : null));
+    }
   }, [resolvedVideoId]);
 
   useEffect(() => {
@@ -738,10 +741,11 @@ export default function VideoPage() {
   };
 
   const handleSaveTitle = async () => {
-    if (!editedTitle.trim() || !video || !resolvedVideoId) return;
+    const title = titleEdit?.title.trim();
+    if (!titleEdit || !title) return;
     try {
-      await updateVideo({ videoId: resolvedVideoId, title: editedTitle.trim() });
-      setIsEditingTitle(false);
+      await updateVideo({ videoId: titleEdit.videoId, title });
+      setTitleEdit(null);
     } catch (error) {
       console.error("Failed to update title:", error);
     }
@@ -883,7 +887,7 @@ export default function VideoPage() {
       await retryFailedProcessing({ videoId: resolvedVideoId });
     } catch (error) {
       setRetryFailedProcessingError(
-        error instanceof Error ? error.message : "Failed to retry video processing.",
+        getUploadErrorMessage(error, "Failed to retry video processing."),
       );
     } finally {
       setIsRetryingFailedProcessing(false);
@@ -892,10 +896,17 @@ export default function VideoPage() {
 
   const startEditingTitle = () => {
     if (video) {
-      setEditedTitle(video.title);
-      setIsEditingTitle(true);
+      setTitleEdit({ videoId: video._id, title: video.title });
     }
   };
+
+  if (context === null || video === null) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <div className="text-[#888]">Video not found</div>
+      </div>
+    );
+  }
 
   if (context === undefined || video === undefined || shouldCanonicalize) {
     return (
@@ -905,6 +916,7 @@ export default function VideoPage() {
     );
   }
 
+  const isEditingTitle = titleEdit !== null && titleEdit.videoId === resolvedVideoId;
   const canEdit = video.role !== "viewer";
   const canDelete = video.role === "owner" || video.role === "admin";
   const showVersionSelector = (versions?.length ?? 0) > 1;
@@ -989,13 +1001,13 @@ export default function VideoPage() {
             label: isEditingTitle ? (
               <div className="flex items-center gap-2">
                 <Input
-                  value={editedTitle}
-                  onChange={(e) => setEditedTitle(e.target.value)}
+                  value={titleEdit.title}
+                  onChange={(e) => setTitleEdit({ ...titleEdit, title: e.target.value })}
                   className="h-8 w-40 font-mono text-base font-black tracking-tighter uppercase sm:w-64"
                   autoFocus
                   onKeyDown={(e) => {
                     if (e.key === "Enter") handleSaveTitle();
-                    if (e.key === "Escape") setIsEditingTitle(false);
+                    if (e.key === "Escape") setTitleEdit(null);
                   }}
                 />
                 <Button size="icon" variant="ghost" className="h-8 w-8" onClick={handleSaveTitle}>
@@ -1005,7 +1017,7 @@ export default function VideoPage() {
                   size="icon"
                   variant="ghost"
                   className="h-8 w-8"
-                  onClick={() => setIsEditingTitle(false)}
+                  onClick={() => setTitleEdit(null)}
                 >
                   <X className="h-4 w-4" />
                 </Button>
@@ -1309,6 +1321,7 @@ export default function VideoPage() {
           </div>
           <div className="flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8]">
             <CommentInput
+              key={resolvedVideoId}
               videoId={resolvedVideoId}
               timestampSeconds={currentTime}
               variant="seamless"
@@ -1363,6 +1376,7 @@ export default function VideoPage() {
           </div>
           <div className="flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8]">
             <CommentInput
+              key={resolvedVideoId}
               videoId={resolvedVideoId}
               timestampSeconds={currentTime}
               variant="seamless"

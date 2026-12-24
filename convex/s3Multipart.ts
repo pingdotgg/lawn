@@ -18,6 +18,11 @@ export type UploadedPartInfo = {
   etag: string;
 };
 
+/** The multipart session is gone: it was completed, aborted, or expired. */
+export function isMissingUploadError(error: unknown) {
+  return error instanceof Error && (error.name === "NoSuchUpload" || error.name === "NotFound");
+}
+
 export async function createMultipartUploadSession(args: { key: string; contentType: string }) {
   const s3 = getS3Client();
   const result = await s3.send(
@@ -132,11 +137,7 @@ export async function abortMultipartUploadSession(args: { key: string; uploadId:
       }),
     );
   } catch (error) {
-    const errorName = error instanceof Error ? error.name : "";
-    if (errorName === "NoSuchUpload" || errorName === "NotFound") {
-      return;
-    }
-    throw error;
+    if (!isMissingUploadError(error)) throw error;
   }
 }
 

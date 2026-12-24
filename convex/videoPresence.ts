@@ -1,5 +1,6 @@
 import { Presence } from "@convex-dev/presence";
 import { ConvexError, v, type Infer } from "convex/values";
+import { validate } from "convex-helpers/validators";
 import { components } from "./_generated/api";
 import { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./functions";
@@ -133,11 +134,15 @@ export const list = query({
   handler: async (ctx, args) => {
     const state = await presence.list(ctx, args.roomToken);
 
-    // heartbeat writes a watcher and its data in one transaction, so the data always fits.
+    // One watcher with unexpected stored data must not fail the query for everybody.
     return state.map(({ userId, online, data }) => ({
       userId,
       online,
-      data: data as Infer<typeof watcherDataValidator> | undefined,
+      data: validate(watcherDataValidator, data)
+        ? data
+        : userId.startsWith("guest:")
+          ? { kind: "guest" as const, displayName: guestDisplayName(userId.slice(6)) }
+          : { kind: "member" as const, displayName: "Member" },
     }));
   },
 });

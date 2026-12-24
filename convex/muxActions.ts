@@ -214,7 +214,7 @@ export const processWebhook = internalAction({
             asset_id: assetId,
           });
 
-          if (!videoId) {
+          if (!videoId || !assetId) {
             console.error("Could not resolve video for Mux asset.errored", {
               eventType,
               ...eventSummary,
@@ -224,14 +224,15 @@ export const processWebhook = internalAction({
           }
 
           const errorMessage = getErrorMessage(data) ?? "Mux failed to process this asset.";
-          console.error("Marking video failed from Mux asset.errored", {
+          console.error("Mux asset errored", {
             eventType,
             videoId,
             assetId,
             errorMessage,
           });
-          await ctx.runMutation(internal.videos.markAsFailed, {
+          await ctx.runMutation(internal.videos.markMuxAssetAsFailed, {
             videoId,
+            muxAssetId: assetId,
             uploadError: errorMessage,
           });
           break;

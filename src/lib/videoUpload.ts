@@ -75,8 +75,9 @@ export function isProcessingRetryError(error: unknown) {
   return error instanceof ProcessingRetryError;
 }
 
-// Once every byte is uploaded, the server rejects a file for good only with a ConvexError.
-// Anything else (a Mux outage, a lost connection) leaves the stored file usable. Production
+// Once every byte is uploaded, the server sends a ConvexError only when trying again right away
+// cannot help: the file is unusable, or the team has no room for it. Anything else (a Mux outage,
+// a lost connection) can be retried with the stored file. Production
 // hides the text of plain errors, so never tell the two apart by message.
 export async function startProcessing(
   markUploadComplete: VideoUploadActions["markUploadComplete"],
@@ -90,7 +91,6 @@ export async function startProcessing(
   }
 }
 
-type UploadedPart = { partNumber: number; etag: string };
 const MAX_PART_UPLOAD_ATTEMPTS = 4;
 const PART_RETRY_BASE_DELAY_MS = 500;
 
@@ -365,18 +365,6 @@ function uploadSingleWithXhr(
   });
 }
 
-function mergeUploadedParts(...partGroups: UploadedPart[][]) {
-  const merged = new Map<number, string>();
-  for (const group of partGroups) {
-    for (const part of group) {
-      merged.set(part.partNumber, part.etag);
-    }
-  }
-  return [...merged.entries()]
-    .sort(([a], [b]) => a - b)
-    .map(([partNumber, etag]) => ({ partNumber, etag }));
-}
-
 function getPartByteRange(fileSize: number, partSizeBytes: number, partNumber: number) {
   const start = (partNumber - 1) * partSizeBytes;
   const end = Math.min(start + partSizeBytes, fileSize);
@@ -458,11 +446,10 @@ async function uploadMultipartFile(args: {
   } = args;
   const canReuseResumeSession = resumeSession?.uploadId === initiate.uploadId;
   onResumingChange?.(canReuseResumeSession);
-  const completedParts = mergeUploadedParts(
-    initiate.uploadedParts,
-    canReuseResumeSession ? resumeSession.completedParts : [],
+  // Only what storage lists right now. A part it does not have would make every completion fail.
+  const completedMap = new Map<number, string>(
+    initiate.uploadedParts.map((part) => [part.partNumber, part.etag]),
   );
-  const completedMap = new Map(completedParts.map((part) => [part.partNumber, part.etag] as const));
 
   const pendingPartNumbers = Array.from(
     { length: initiate.partCount },
@@ -484,16 +471,13 @@ async function uploadMultipartFile(args: {
 
   reportProgress(true);
 
-  const resumeBase: MultipartUploadResumeSession = {
+  await saveUploadResumeSession({
     videoId,
     creationIntent,
     fileFingerprint,
     uploadId: initiate.uploadId,
-    completedParts: mergeUploadedParts(completedParts),
     updatedAt: Date.now(),
-  };
-
-  await saveUploadResumeSession(resumeBase);
+  });
 
   try {
     for (const signBatch of chunk(pendingPartNumbers, MAX_SIGN_PARTS_BATCH)) {
@@ -534,17 +518,6 @@ async function uploadMultipartFile(args: {
           completedMap.set(signedPart.partNumber, etag);
           bytesUploaded += end - start;
           reportProgress(true);
-
-          await saveUploadResumeSession({
-            ...resumeBase,
-            completedParts: mergeUploadedParts(
-              [...completedMap.entries()].map(([partNumber, partEtag]) => ({
-                partNumber,
-                etag: partEtag,
-              })),
-            ),
-            updatedAt: Date.now(),
-          });
         },
       );
     }
@@ -555,12 +528,9 @@ async function uploadMultipartFile(args: {
     throw new ResumableUploadError(error);
   }
 
-  const allParts = mergeUploadedParts(
-    [...completedMap.entries()].map(([partNumber, etag]) => ({
-      partNumber,
-      etag,
-    })),
-  );
+  const allParts = [...completedMap]
+    .sort(([a], [b]) => a - b)
+    .map(([partNumber, etag]) => ({ partNumber, etag }));
 
   try {
     await actions.completeMultipartUpload({ videoId, parts: allParts });

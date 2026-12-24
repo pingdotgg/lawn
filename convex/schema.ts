@@ -129,12 +129,15 @@ export default defineSchema({
     .index("by_status_and_upload_updated_at", ["status", "uploadUpdatedAt"])
     .index("by_status_and_mux_last_polled_at", ["status", "muxLastPolledAt"]),
 
-  // Files and Mux assets of deleted videos, waiting for videoActions.sweepMediaDeletions.
+  // Files and Mux assets no video points at anymore, waiting for videoActions.sweepMediaDeletions.
   mediaDeletions: defineTable({
     s3Key: v.optional(v.string()),
     s3MultipartUploadId: v.optional(v.string()),
     muxAssetId: v.optional(v.string()),
-  }),
+    // When to try next. Missing means now.
+    notBefore: v.optional(v.number()),
+    attempts: v.optional(v.number()),
+  }).index("by_not_before", ["notBefore"]),
 
   comments: defineTable({
     videoId: v.id("videos"),

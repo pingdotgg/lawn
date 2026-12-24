@@ -556,7 +556,8 @@ test("hard failure after promotion rolls back a version before a Mux asset exist
   const { videoId: v1 } = await seedVideo(t);
   const { videoId: v2 } = await addVersion(t, v1, "v2");
 
-  await t.mutation(internal.videos.markAsProcessing, { videoId: v2 });
+  await t.run((ctx) => ctx.db.patch(v2, { s3Key: "videos/promoted-v2/cut.mp4" }));
+  await t.mutation(internal.videos.claimProcessing, { videoId: v2 });
 
   await t.mutation(internal.videos.finalizeAbandonedUpload, {
     videoId: v2,
@@ -607,7 +608,7 @@ test("failure after Mux promotion stays retryable as the latest version", async 
   expect(listed.page.map((video) => video._id)).toEqual([v2]);
 });
 
-test("abandoned upload with a Mux asset exercises the kept-as-failed branch", async () => {
+test("a late failure report never takes the file of a version that is already encoding", async () => {
   const t = createTest();
   const { videoId: v1 } = await seedVideo(t);
   const { videoId } = await addVersion(t, v1, "v2");
@@ -624,12 +625,11 @@ test("abandoned upload with a Mux asset exercises the kept-as-failed branch", as
     uploadError: "Permanent processing failure.",
   });
 
-  const failed = await t.run((ctx) => ctx.db.get(videoId));
-  expect(failed).toMatchObject({
-    status: "failed",
-    uploadError: "Permanent processing failure.",
+  expect(await t.run((ctx) => ctx.db.get(videoId))).toMatchObject({
+    status: "processing",
+    muxAssetId: "mux-asset",
+    s3Key: "videos/kept-v2/cut.mp4",
   });
-  expect(failed?.s3Key).toBeUndefined();
 });
 
 test("stale provisional versions roll back even before storage is initiated", async () => {
@@ -640,10 +640,9 @@ test("stale provisional versions roll back even before storage is initiated", as
   const claimed = await t.mutation(internal.videos.claimStaleUpload, {
     videoId: v2,
     cutoff: Date.now() + 1000,
+    isStored: false,
   });
-  expect(claimed).toMatchObject({
-    storage: { kind: "none" },
-  });
+  expect(claimed).toBe(true);
 
   const state = await t.run(async (ctx) => ({
     v1: await ctx.db.get(v1),
@@ -705,6 +704,40 @@ test("version stack operations enforce the explicit stack limit", async () => {
   await expect(authed.mutation(api.videos.remove, { videoId: overflowId })).rejects.toThrow(
     `at most ${MAX_VIDEO_STACK_SIZE} versions`,
   );
+});
+
+test("concurrent version creation serializes into one ordered chain", async () => {
+  const t = createTest();
+  const { videoId: v1 } = await seedVideo(t);
+  await Promise.all([addVersion(t, v1, "a"), addVersion(t, v1, "b")]);
+
+  const versions = await t
+    .withIdentity({ subject: "owner" })
+    .query(api.videos.listVersions, { videoId: v1 });
+  expect(versions.map((version) => version.versionNumber)).toEqual([3, 2, 1]);
+  const rows = await t.run((ctx) => Promise.all(versions.map(({ _id }) => ctx.db.get(_id))));
+  expect(rows.map((row) => row?.supersededByVideoId)).toEqual([
+    undefined,
+    versions[0]._id,
+    versions[1]._id,
+  ]);
+});
+
+test("concurrent version creation and deletion preserve a contiguous chain", async () => {
+  const t = createTest();
+  const { videoId: v1 } = await seedVideo(t);
+  const { videoId: v2 } = await addVersion(t, v1, "v2");
+  await addVersion(t, v2, "v3");
+  const owner = t.withIdentity({ subject: "owner" });
+  const [{ videoId: v4 }] = await Promise.all([
+    addVersion(t, v1, "v4"),
+    owner.mutation(api.videos.remove, { videoId: v2 }),
+  ]);
+
+  const versions = await owner.query(api.videos.listVersions, { videoId: v4 });
+  expect(versions.map((version) => version.versionNumber)).toEqual([3, 2, 1]);
+  expect(versions.map((version) => version._id)).toContain(v4);
+  expect(await t.run((ctx) => ctx.db.get(v2))).toBeNull();
 });
 
 test("a new version keeps the stack's public version browsing setting", async () => {
