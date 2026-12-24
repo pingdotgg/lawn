@@ -140,6 +140,13 @@ export default defineSchema({
     expiresAt: v.number(),
   }).index("by_name", ["name"]),
 
+  // Files and Mux assets of deleted videos, waiting for videoActions.sweepMediaDeletions.
+  mediaDeletions: defineTable({
+    s3Key: v.optional(v.string()),
+    s3MultipartUploadId: v.optional(v.string()),
+    muxAssetId: v.optional(v.string()),
+  }),
+
   comments: defineTable({
     videoId: v.id("videos"),
     userClerkId: v.string(),

@@ -1636,6 +1636,24 @@ export const claimMuxProcessingCandidates = internalMutation({
   },
 });
 
+export const listMediaDeletions = internalQuery({
+  args: {},
+  handler: async (ctx) => await ctx.db.query("mediaDeletions").take(100),
+});
+
+export const finishMediaDeletion = internalMutation({
+  args: { id: v.id("mediaDeletions"), deleted: v.boolean() },
+  handler: async (ctx, args) => {
+    const media = await ctx.db.get(args.id);
+    if (!media) return;
+    await ctx.db.delete(args.id);
+    if (args.deleted) return;
+    // Back of the queue, so media that keeps failing cannot block the rest.
+    const { s3Key, s3MultipartUploadId, muxAssetId } = media;
+    await ctx.db.insert("mediaDeletions", { s3Key, s3MultipartUploadId, muxAssetId });
+  },
+});
+
 export const claimCronLock = internalMutation({
   args: {
     name: v.string(),
