@@ -93,6 +93,7 @@ test("media that fails to delete stays queued until it succeeds", async () => {
   await t.mutation(api.videos.remove, { videoId });
 
   await sweep();
+  expect(deletedKeys()).toEqual(["videos/cut.mp4"]);
   expect(await queued()).toMatchObject([{ s3Key: "videos/cut.mp4", muxAssetId: "asset" }]);
   await sweep();
   expect(await queued()).toEqual([]);

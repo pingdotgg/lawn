@@ -906,12 +906,15 @@ export const markUploadFailed = action({
 async function deleteStoredMedia(media: Doc<"mediaDeletions">) {
   const { s3Key, s3MultipartUploadId, muxAssetId } = media;
   // Every step treats "already gone" as success, so a retry can repeat all of them.
-  // Mux goes first because its stream is public.
-  if (muxAssetId) await deleteMuxAsset(muxAssetId);
-  if (s3Key && s3MultipartUploadId) {
-    await abortMultipartUploadSession({ key: s3Key, uploadId: s3MultipartUploadId });
-  }
-  if (s3Key) await deleteUploadedObject(s3Key);
+  const results = await Promise.allSettled([
+    muxAssetId ? deleteMuxAsset(muxAssetId) : undefined,
+    s3Key && s3MultipartUploadId
+      ? abortMultipartUploadSession({ key: s3Key, uploadId: s3MultipartUploadId })
+      : undefined,
+    s3Key ? deleteUploadedObject(s3Key) : undefined,
+  ]);
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) throw failure.reason;
 }
 
 export const sweepMediaDeletions = internalAction({
