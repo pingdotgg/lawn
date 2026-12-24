@@ -28,7 +28,7 @@ export const Route = createRootRoute({
         crossOrigin: "anonymous",
       },
       { rel: "stylesheet", href: appCss },
-      { rel: "alternate", type: "text/markdown", href: "/skill.md", title: "lawn agent guide" },
+      { rel: "help", type: "text/markdown", href: "/skill.md", title: "lawn agent guide" },
       { rel: "icon", type: "image/svg+xml", href: "/grass-logo.svg?v=4" },
       { rel: "icon", type: "image/x-icon", href: "/favicon.ico?v=4" },
       { rel: "shortcut icon", href: "/favicon.ico?v=4" },

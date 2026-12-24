@@ -20,10 +20,10 @@ You can drive lawn from a terminal or coding agent with the `lawn` CLI:
 
 ```sh
 curl -fsSL https://lawn.video/install.sh | sh
-lawn login
+~/.local/bin/lawn login
 ```
 
-Works on macOS and Linux (including WSL) and installs to `~/.local/bin`. `lawn login` prints an approval URL you open in your browser to grant full or read-only access.
+Works on macOS and Linux (including WSL) and installs to `~/.local/bin`. Add `~/.local/bin` to `PATH` to run `lawn` without the full path. `lawn login` prints an approval URL you open in your browser to grant full or read-only access.
 
 For chat apps and other MCP clients, connect to the hosted MCP server at `https://lawn.video/mcp` (OAuth sign-in). Local uploads need the CLI.
 

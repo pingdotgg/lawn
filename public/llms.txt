@@ -6,7 +6,7 @@ lawn has a CLI and a hosted MCP server. Both act as the signed-in user with the 
 
 ## Guide
 
-- [Agent guide](https://lawn.video/skill.md): Full command reference, login flow, upload recovery and permission rules. Also printed by `lawn skill`.
+- [Agent guide](https://lawn.video/skill.md): Common commands, login flow, upload recovery and permission rules. Run `lawn <command> --help` for the full reference. `lawn skill` prints the copy bundled with the installed CLI, which can be older than the copy on the site.
 
 ## CLI
 
