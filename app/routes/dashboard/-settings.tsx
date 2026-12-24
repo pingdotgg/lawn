@@ -48,10 +48,6 @@ const PLAN_RANK = {
   pro: 1,
 } as const satisfies Record<BillingPlan, number>;
 
-function normalizeTeamPlan(plan: string): BillingPlan {
-  return plan === "pro" || plan === "team" ? "pro" : "basic";
-}
-
 function formatBytes(bytes: number): string {
   if (bytes >= TEBIBYTE) return `${(bytes / TEBIBYTE).toFixed(1)} TB`;
   return `${(bytes / GIBIBYTE).toFixed(1)} GB`;
@@ -153,7 +149,7 @@ export default function TeamSettingsPage() {
 
   const isOwner = team.role === "owner";
   const isAdmin = team.role === "owner" || team.role === "admin";
-  const plan = billing?.plan ?? normalizeTeamPlan(team.plan);
+  const plan = billing?.plan ?? team.plan;
   const planConfig = BILLING_PLANS[plan];
   const hasActiveSubscription = billing?.hasActiveSubscription ?? false;
   const subscriptionStatus = billing?.subscriptionStatus ?? "not_subscribed";

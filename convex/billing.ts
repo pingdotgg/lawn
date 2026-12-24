@@ -12,7 +12,6 @@ import {
   getTeamSubscriptionState,
   hasActiveTeamSubscriptionStatus,
   isLiveStripeSubscriptionStatus,
-  normalizeStoredTeamPlan,
   resolvePlanFromStripePriceId,
   selectTeamSubscription,
   TEAM_PLAN_MONTHLY_PRICE_USD,
@@ -382,7 +381,7 @@ export const updateTeamSubscriptionPlan = action({
     const currentPlan =
       resolvePlanFromStripePriceId(currentItem.price.id) ??
       resolvePlanFromStripePriceId(existingSubscription?.priceId) ??
-      normalizeStoredTeamPlan(team.plan);
+      team.plan;
 
     if (args.plan === currentPlan) {
       throw new Error(`This team is already on ${args.plan}.`);
@@ -520,10 +519,9 @@ export const syncTeamSubscriptionFromWebhook = internalMutation({
     }
 
     const mappedPlan = resolvePlanFromStripePriceId(args.stripePriceId);
-    const normalizedStoredPlan = normalizeStoredTeamPlan(team.plan);
 
     await ctx.db.patch(team._id, {
-      plan: mappedPlan ?? normalizedStoredPlan,
+      plan: mappedPlan ?? team.plan,
       stripeCustomerId: args.stripeCustomerId ?? team.stripeCustomerId,
       stripeSubscriptionId: args.stripeSubscriptionId,
       stripePriceId: args.stripePriceId ?? team.stripePriceId,

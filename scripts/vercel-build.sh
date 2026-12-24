@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Deploy Convex, build the app, then start any pending data migrations.
-# Previews run them via --preview-run; production runs them right after deploy.
-# Migrations run in the background and finished ones are skipped, so this is cheap.
+# Deploy Convex and build the app against it.
 set -euo pipefail
 
 # Stamp the functions with the kind of deployment they are part of, before they
@@ -35,9 +33,4 @@ fi
 
 bunx convex deploy \
   --cmd 'bun run build' \
-  --cmd-url-env-var-name VITE_CONVEX_URL \
-  --preview-run migrations:runAll
-
-if [ "${VERCEL_ENV:-}" = "production" ]; then
-  bunx convex run migrations:runAll
-fi
+  --cmd-url-env-var-name VITE_CONVEX_URL
