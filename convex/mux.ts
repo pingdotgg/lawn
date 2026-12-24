@@ -75,7 +75,11 @@ export async function getMuxAsset(assetId: string) {
 
 export async function deleteMuxAsset(assetId: string) {
   const mux = getMuxClient();
-  await mux.video.assets.delete(assetId);
+  try {
+    await mux.video.assets.delete(assetId);
+  } catch (error) {
+    if (!(error instanceof Mux.NotFoundError)) throw error;
+  }
 }
 
 export async function createSignedPlaybackId(assetId: string) {

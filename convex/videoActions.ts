@@ -17,6 +17,7 @@ import {
   buildMuxThumbnailUrl,
   createMuxAssetFromInputUrl,
   createPublicPlaybackId,
+  deleteMuxAsset,
   getMuxAsset,
 } from "./mux";
 import { BUCKET_NAME, getS3Client } from "./s3";
@@ -890,6 +891,43 @@ export const markUploadFailed = action({
     });
 
     return { success: true };
+  },
+});
+
+const MAX_MEDIA_DELETE_ATTEMPTS = 8;
+
+// Scheduled by the trigger in convex/functions.ts when a video row is deleted. By then these
+// ids are stored nowhere else, so keep retrying: 1 minute, doubling, for about 2 hours.
+export const deleteStoredMedia = internalAction({
+  args: {
+    s3Key: v.optional(v.string()),
+    s3MultipartUploadId: v.optional(v.string()),
+    muxAssetId: v.optional(v.string()),
+    attempt: v.optional(v.number()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { attempt = 1, ...media }) => {
+    const { s3Key, s3MultipartUploadId, muxAssetId } = media;
+    // Every step treats "already gone" as success, so a retry can repeat all of them.
+    const results = await Promise.allSettled([
+      s3Key && s3MultipartUploadId
+        ? abortMultipartUploadSession({ key: s3Key, uploadId: s3MultipartUploadId })
+        : undefined,
+      s3Key ? deleteUploadedObject(s3Key) : undefined,
+      muxAssetId ? deleteMuxAsset(muxAssetId) : undefined,
+    ]);
+    const errors = results.flatMap((r) => (r.status === "rejected" ? [r.reason] : []));
+    if (errors.length === 0) return null;
+
+    console.error("Failed to delete stored media", { ...media, attempt }, ...errors);
+    if (attempt < MAX_MEDIA_DELETE_ATTEMPTS) {
+      await ctx.scheduler.runAfter(
+        60_000 * 2 ** (attempt - 1),
+        internal.videoActions.deleteStoredMedia,
+        { ...media, attempt: attempt + 1 },
+      );
+    }
+    return null;
   },
 });
 
