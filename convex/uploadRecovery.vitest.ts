@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 
 import { convexTest } from "convex-test";
+import { ConvexError } from "convex/values";
 import { beforeEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
@@ -120,4 +121,12 @@ test("retrying processing that already started succeeds without a second Mux ass
     success: true,
   });
   expect(createMuxAsset).not.toHaveBeenCalled();
+});
+
+test("processing a file that is gone fails for good instead of offering a retry", async () => {
+  storedBytes = null;
+  const { t, videoId } = await seedUpload();
+  await expect(t.action(api.videoActions.markUploadComplete, { videoId })).rejects.toThrow(
+    ConvexError,
+  );
 });

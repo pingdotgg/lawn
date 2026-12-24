@@ -296,12 +296,16 @@ async function requireVideoMemberAccess(
   return video;
 }
 
+function isMissingObjectError(error: unknown) {
+  return error instanceof Error && error.name === "NotFound";
+}
+
 async function getStoredObjectSize(key: string) {
   try {
     const head = await getS3Client().send(new HeadObjectCommand({ Bucket: BUCKET_NAME, Key: key }));
     return head.ContentLength ?? null;
   } catch (error) {
-    if (error instanceof Error && error.name === "NotFound") return null;
+    if (isMissingObjectError(error)) return null;
     throw error;
   }
 }
@@ -788,12 +792,12 @@ export const markUploadComplete = action({
 
     try {
       const s3 = getS3Client();
-      const head = await s3.send(
-        new HeadObjectCommand({
-          Bucket: BUCKET_NAME,
-          Key: video.s3Key,
-        }),
-      );
+      const head = await s3
+        .send(new HeadObjectCommand({ Bucket: BUCKET_NAME, Key: video.s3Key }))
+        .catch((error: unknown) => {
+          if (!isMissingObjectError(error)) throw error;
+          throw new ConvexError("Uploaded video file not found or empty.");
+        });
       const contentLengthRaw = head.ContentLength;
       if (
         typeof contentLengthRaw !== "number" ||
