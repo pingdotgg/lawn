@@ -11,6 +11,7 @@ type MuxData = {
   id?: string;
   asset_id?: string;
   passthrough?: string;
+  created_at?: string | number;
   duration?: number;
   errors?: Array<{ message?: string }>;
   error?: { message?: string };
@@ -138,6 +139,7 @@ export const processWebhook = internalAction({
           await ctx.runMutation(internal.videos.setMuxAssetReference, {
             videoId,
             muxAssetId: assetId,
+            createdAt: data.created_at ? Number(data.created_at) * 1000 : undefined,
           });
           console.log("Mapped Mux asset to video", {
             eventType,

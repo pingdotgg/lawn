@@ -3,6 +3,7 @@ import { beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { runAgentCommand } from "./agentCommands";
+import { getVideoStorageBytes } from "./billingHelpers";
 import { createTest, OWNER, seedVideo } from "./test.setup";
 
 const FILE_SIZE = 1_000;
@@ -221,8 +222,10 @@ test("uploading the same file again never resets a video that has it", async () 
   }
 
   // The other client finishes while this one is still being given a URL.
+  storedBytes = null;
   const { t, videoId, read } = await seedUpload();
   getSignedUrl.mockImplementationOnce(async () => {
+    storedBytes = FILE_SIZE;
     await t.action(api.videoActions.markUploadComplete, { videoId });
     return "https://storage.example/other";
   });
@@ -389,4 +392,92 @@ test("the CLI can complete an upload again after losing the reply", async () => 
   expect(await complete()).toMatchObject({ ok: true });
   expect(await read()).toMatchObject({ status: "processing", muxAssetId: "asset" });
   vi.unstubAllEnvs();
+});
+
+test("a cancel sent before the upload started cannot remove a later upload", async () => {
+  const { t, videoId, read, patch } = await seedUpload();
+  await t.mutation(internal.videos.finalizeAbandonedUpload, {
+    videoId,
+    s3Key: null,
+    uploadError: "Upload cancelled.",
+  });
+  expect((await read())?.s3Key).toBe("videos/cut.mp4");
+
+  await patch({ status: "processing", uploadUpdatedAt: Date.now() });
+  await t.mutation(internal.videos.finalizeAbandonedUpload, {
+    videoId,
+    s3Key: null,
+    uploadError: "Upload cancelled.",
+  });
+  expect(await read()).toMatchObject({ status: "processing", s3Key: "videos/cut.mp4" });
+});
+
+test("a small file that is already stored is not uploaded again", async () => {
+  const { t, videoId } = await seedUpload();
+  const upload = await t.action(api.videoActions.initiateVideoUpload, {
+    videoId,
+    filename: "cut.mp4",
+    fileSize: FILE_SIZE,
+    contentType: "video/mp4",
+  });
+  expect(upload).toEqual({ strategy: "already_uploaded", key: "videos/cut.mp4" });
+});
+
+test("a failed video counts towards storage while its file is kept", async () => {
+  const { read, patch } = await seedUpload("failed");
+  expect(getVideoStorageBytes((await read())!)).toBe(FILE_SIZE);
+  await patch({ s3Key: undefined });
+  expect(getVideoStorageBytes((await read())!)).toBe(0);
+});
+
+test("a new upload cannot replace the file a failed video kept", async () => {
+  const { t, videoId, read } = await seedUpload("failed");
+  const start = (fileSize: number) =>
+    t.action(api.videoActions.initiateVideoUpload, {
+      videoId,
+      fileSize,
+      filename: "cut.mp4",
+      contentType: "video/mp4",
+    });
+  await expect(start(FILE_SIZE + 1)).rejects.toThrow(ConvexError);
+  expect((await read())?.s3Key).toBe("videos/cut.mp4");
+
+  storedBytes = null;
+  expect(await start(FILE_SIZE + 1)).toMatchObject({ strategy: "single" });
+});
+
+test("a complete file is kept when its size is not what the client declared", async () => {
+  storedBytes = FILE_SIZE + 1;
+  const { t, videoId, read } = await seedUpload();
+  await t.action(api.videoActions.markUploadFailed, { videoId });
+  expect(await read()).toMatchObject({ status: "failed", s3Key: "videos/cut.mp4" });
+});
+
+test("the stale sweep leaves an upload alone that finishes while it runs", async () => {
+  const { t, videoId, read, patch } = await seedUpload();
+  await patch({ ...MULTIPART, uploadUpdatedAt: 1 });
+  storedBytes = null;
+  duringStorageCall("HeadObjectCommand", async () => {
+    storedBytes = FILE_SIZE;
+    await t.action(api.videoActions.completeMultipartUpload, { videoId, parts: PARTS });
+    throw Object.assign(new Error("missing"), { name: "NotFound" });
+  });
+  await t.action(internal.videoActions.sweepStaleUploads, {});
+  expect(await read()).toMatchObject({ status: "uploading", s3Key: "videos/cut.mp4" });
+});
+
+test("a retry ignores the webhook of the asset it replaced", async () => {
+  const { t, videoId, read } = await seedUpload("processing");
+  const now = Date.now();
+  const report = (muxAssetId: string, createdAt: number) =>
+    t.mutation(internal.videos.setMuxAssetReference, { videoId, muxAssetId, createdAt });
+  await t.run((ctx) => ctx.db.patch(videoId, { uploadUpdatedAt: now }));
+  expect(await report("old", now - 60_000)).toBe(false);
+  expect(await report("new", now)).toBe(true);
+  expect((await read())?.muxAssetId).toBe("new");
+
+  // The last step of an upload that started before a deploy must not touch the attempt.
+  await t.run((ctx) => ctx.db.patch(videoId, { muxAssetId: undefined }));
+  await t.mutation(internal.videos.clearMultipartUploadId, { videoId });
+  expect((await read())?.uploadUpdatedAt).toBe(now);
 });
