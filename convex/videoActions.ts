@@ -49,6 +49,7 @@ const ALLOWED_UPLOAD_CONTENT_TYPES = new Set([
   "video/x-matroska",
 ]);
 const MUX_STATUS_SWEEP_BATCH_SIZE = 10;
+const MAX_ACTION_DURATION_MS = 10 * 60 * 1000;
 const MUX_STATUS_SWEEP_LOCK = "mux-status-sweep";
 const MUX_STATUS_SWEEP_LOCK_TTL_MS = 5 * 60 * 1000;
 
@@ -788,7 +789,14 @@ export const markUploadComplete = action({
       throw new ConvexError("The uploaded file is no longer stored. Upload it again.");
     }
     // A retry after a lost connection, where the first call had already gone through.
-    if (video.status === "processing" || video.status === "ready") return { success: true };
+    if (video.status === "ready") return { success: true };
+    if (video.status === "processing") {
+      if (video.muxAssetId) return { success: true };
+      // Another call may still be creating the asset. Past an action's time limit, it died.
+      if (Date.now() - (video.uploadUpdatedAt ?? 0) < MAX_ACTION_DURATION_MS) {
+        throw new Error("Processing is still starting.");
+      }
+    }
 
     try {
       const s3 = getS3Client();

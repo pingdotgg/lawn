@@ -4,6 +4,7 @@ import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import { beforeEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
+import type { Doc } from "./_generated/dataModel";
 import schema from "./schema";
 
 const FILE_SIZE = 1_000;
@@ -79,7 +80,12 @@ async function seedUpload(status: "uploading" | "processing" | "ready" = "upload
       contentType: "video/mp4",
     });
   });
-  return { t: t.withIdentity(identity), videoId, read: () => t.run((ctx) => ctx.db.get(videoId)) };
+  return {
+    t: t.withIdentity(identity),
+    videoId,
+    read: () => t.run((ctx) => ctx.db.get(videoId)),
+    patch: (fields: Partial<Doc<"videos">>) => t.run((ctx) => ctx.db.patch(videoId, fields)),
+  };
 }
 
 test("a file survives a Mux failure and can be processed again", async () => {
@@ -115,12 +121,19 @@ test("an upload that never finished is still cleaned up", async () => {
   expect(video?.s3Key).toBeUndefined();
 });
 
-test("retrying processing that already started succeeds without a second Mux asset", async () => {
-  const { t, videoId } = await seedUpload("processing");
-  await expect(t.action(api.videoActions.markUploadComplete, { videoId })).resolves.toEqual({
-    success: true,
-  });
+test("retrying processing starts it only when no other call has", async () => {
+  const { t, videoId, patch } = await seedUpload("processing");
+  const retry = () => t.action(api.videoActions.markUploadComplete, { videoId });
+
+  await patch({ uploadUpdatedAt: Date.now() });
+  await expect(retry()).rejects.toThrow("still starting");
+  await patch({ muxAssetId: "first" });
+  await retry();
   expect(createMuxAsset).not.toHaveBeenCalled();
+
+  await patch({ muxAssetId: undefined, uploadUpdatedAt: Date.now() - 11 * 60 * 1000 });
+  await retry();
+  expect(createMuxAsset).toHaveBeenCalledOnce();
 });
 
 test("processing a file that is gone fails for good instead of offering a retry", async () => {
