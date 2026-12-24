@@ -17,6 +17,7 @@ import {
   buildMuxThumbnailUrl,
   createMuxAssetFromInputUrl,
   createPublicPlaybackId,
+  deleteMuxAsset,
   getMuxAsset,
 } from "./mux";
 import { BUCKET_NAME, getS3Client } from "./s3";
@@ -49,6 +50,7 @@ const ALLOWED_UPLOAD_CONTENT_TYPES = new Set([
   "video/x-matroska",
 ]);
 const MUX_STATUS_SWEEP_BATCH_SIZE = 10;
+const MEDIA_DELETION_CONCURRENCY = 5;
 const MAX_ACTION_DURATION_MS = 10 * 60 * 1000;
 const MUX_STATUS_SWEEP_LOCK = "mux-status-sweep";
 const MUX_STATUS_SWEEP_LOCK_TTL_MS = 5 * 60 * 1000;
@@ -916,6 +918,43 @@ export const markUploadFailed = action({
     });
 
     return { success: true };
+  },
+});
+
+async function deleteStoredMedia(media: Doc<"mediaDeletions">) {
+  const { s3Key, s3MultipartUploadId, muxAssetId } = media;
+  // Every step treats "already gone" as success, so a retry can repeat all of them.
+  const results = await Promise.allSettled([
+    muxAssetId ? deleteMuxAsset(muxAssetId) : undefined,
+    s3Key && s3MultipartUploadId
+      ? abortMultipartUploadSession({ key: s3Key, uploadId: s3MultipartUploadId })
+      : undefined,
+    s3Key ? deleteUploadedObject(s3Key) : undefined,
+  ]);
+  const failure = results.find((result) => result.status === "rejected");
+  if (failure) throw failure.reason;
+}
+
+export const sweepMediaDeletions = internalAction({
+  args: {},
+  returns: v.null(),
+  handler: async (ctx) => {
+    const queued = await ctx.runQuery(internal.videos.listMediaDeletions, {});
+    for (let start = 0; start < queued.length; start += MEDIA_DELETION_CONCURRENCY) {
+      await Promise.all(
+        queued.slice(start, start + MEDIA_DELETION_CONCURRENCY).map(async (media) => {
+          let deleted = true;
+          try {
+            await deleteStoredMedia(media);
+          } catch (error) {
+            deleted = false;
+            console.error("Failed to delete stored media, will retry", media, error);
+          }
+          await ctx.runMutation(internal.videos.finishMediaDeletion, { id: media._id, deleted });
+        }),
+      );
+    }
+    return null;
   },
 });
 
