@@ -284,10 +284,35 @@ async function acceptStoredObject(
     throw error;
   }
 
-  return await ctx.runMutation(internal.videos.reconcileUploadedObjectMetadata, {
+  const accepted = await ctx.runMutation(internal.videos.reconcileUploadedObjectMetadata, {
     videoId: file.videoId,
     fileSize: stored.size,
     contentType,
+    ...proof,
+  });
+  if (typeof accepted === "object") throw new ConvexError(accepted.error);
+  return accepted;
+}
+
+/**
+ * For an upload whose client is gone or reports a failure although storage has the whole file.
+ * Keeps the file when it is usable, so processing can be retried.
+ */
+async function keepStoredUpload(
+  ctx: ActionCtx,
+  file: { videoId: Id<"videos">; s3Key: string; contentType?: string },
+) {
+  const proof = { s3Key: file.s3Key };
+  try {
+    await acceptStoredObject(ctx, file, proof);
+  } catch (error) {
+    // Rejected or over the limit: both are recorded on the video already.
+    if (error instanceof ConvexError) return;
+    throw error;
+  }
+  await ctx.runMutation(internal.videos.markAsFailed, {
+    videoId: file.videoId,
+    uploadError: UNPROCESSED_FILE_ERROR,
     ...proof,
   });
 }
@@ -486,8 +511,9 @@ export const initiateVideoUpload = action({
       }
       return { strategy: "already_uploaded" as const, key: video.s3Key! };
     }
-    if (isStored && video.status === "failed") throw new ConvexError(ALREADY_UPLOADED_ERROR);
-    const missingS3Key = isStored ? undefined : video.s3Key;
+    if (isStored) throw new ConvexError(ALREADY_UPLOADED_ERROR);
+    // An open multipart upload can still be completed after this check, so it proves nothing then.
+    const missingS3Key = video.s3MultipartUploadId ? undefined : video.s3Key;
 
     if (usesMultipartUpload(args.fileSize)) {
       const key = buildVideoObjectKey(args.videoId, args.filename);
@@ -638,25 +664,12 @@ export const completeMultipartUpload = action({
       if (!isMissingUploadError(error) || !(await isCompletelyStored(video))) throw error;
     }
 
-    const proof = { s3Key: video.s3Key };
-    try {
-      // When the video moved on, `markUploadComplete` is the one that says so.
-      await acceptStoredObject(
-        ctx,
-        { videoId: args.videoId, s3Key: video.s3Key, contentType: video.contentType },
-        proof,
-      );
-    } catch (error) {
-      const uploadError = getUserMessage(error);
-      if (uploadError) {
-        await ctx.runMutation(internal.videos.markAsFailed, {
-          videoId: args.videoId,
-          uploadError,
-          ...proof,
-        });
-      }
-      throw error;
-    }
+    // When the video moved on, `markUploadComplete` is the one that says so.
+    await acceptStoredObject(
+      ctx,
+      { videoId: args.videoId, s3Key: video.s3Key, contentType: video.contentType },
+      { s3Key: video.s3Key },
+    );
 
     return { success: true };
   },
@@ -737,17 +750,19 @@ export const markUploadFailed = action({
 
     if (video.status !== "uploading") return { success: true };
 
-    const report = { videoId: args.videoId, s3Key: video.s3Key ?? null };
     // A browser that lost its connection can report failure for an upload that finished.
     // Never delete a complete file on its word: keep it so processing can be retried.
-    if (await isCompletelyStored(video)) {
-      await ctx.runMutation(internal.videos.markAsFailed, {
-        ...report,
-        uploadError: UNPROCESSED_FILE_ERROR,
+    if (video.s3Key && (await isCompletelyStored(video))) {
+      await keepStoredUpload(ctx, {
+        videoId: args.videoId,
+        s3Key: video.s3Key,
+        contentType: video.contentType,
       });
     } else {
       await ctx.runMutation(internal.videos.finalizeAbandonedUpload, {
-        ...report,
+        videoId: args.videoId,
+        s3Key: video.s3Key ?? null,
+        s3MultipartUploadId: video.s3MultipartUploadId ?? null,
         uploadError: "Upload failed before Mux could process the asset.",
       });
     }
@@ -809,10 +824,16 @@ export const sweepStaleUploads = internalAction({
 
     for (const candidate of candidates) {
       try {
+        const { videoId, s3Key, contentType } = candidate;
+        if (s3Key && (await isCompletelyStored(candidate))) {
+          await keepStoredUpload(ctx, { videoId, s3Key, contentType });
+          reclaimed += 1;
+          continue;
+        }
         const claimed = await ctx.runMutation(internal.videos.claimStaleUpload, {
-          videoId: candidate.videoId,
+          videoId,
           cutoff,
-          isStored: await isCompletelyStored(candidate),
+          isMissing: true,
         });
         if (claimed) reclaimed += 1;
       } catch (error) {
@@ -949,7 +970,10 @@ export const getOriginalPlaybackUrl = action({
       videoId: args.videoId,
     });
 
-    if (!video.s3Key) {
+    // An asset means the file passed the size, type and storage limit checks.
+    const isAccepted =
+      video.status === "ready" || (video.status === "processing" && video.muxAssetId);
+    if (!video.s3Key || !isAccepted) {
       throw new Error("Original bucket file not found for this video");
     }
 
