@@ -231,9 +231,28 @@ test("running out of storage never costs a finished upload", async () => {
   expect(deletedKeys()).toEqual([]);
 });
 
-test("a failed video can be retried while its team is over the storage limit", async () => {
+test("a file over the limit counts at its real size and is processed once there is room", async () => {
+  storedBytes = 50 * FILE_SIZE;
+  storageLimit = 10 * FILE_SIZE;
+  for (const report of ["markUploadComplete", "markUploadFailed"] as const) {
+    // The client declared far less than it sent.
+    const { t, videoId, read } = await seedUpload();
+    await t.action(api.videoActions[report], { videoId }).catch(() => {});
+    expect(await read()).toMatchObject({
+      status: "failed",
+      s3Key: "videos/cut.mp4",
+      fileSize: storedBytes,
+      uploadError: "Storage limit reached.",
+    });
+    expect(getVideoStorageBytes((await read())!)).toBe(storedBytes);
+    await expect(t.action(api.videoActions.markUploadComplete, { videoId })).rejects.toThrow(
+      "Storage limit reached.",
+    );
+    await expect(t.action(api.videoActions.getOriginalPlaybackUrl, { videoId })).rejects.toThrow();
+  }
+
   const { t, videoId, read } = await seedUpload("failed");
-  storageLimit = FILE_SIZE - 1;
+  storageLimit = storedBytes;
   await t.action(api.videoActions.markUploadComplete, { videoId });
   expect(await read()).toMatchObject({ status: "processing", muxAssetId: "asset" });
 });
@@ -459,8 +478,8 @@ test("a failed video counts towards storage while its file is kept", async () =>
   expect(getVideoStorageBytes((await read())!)).toBe(0);
 });
 
-test("a new upload cannot replace the file a failed video kept", async () => {
-  const { t, videoId, read } = await seedUpload("failed");
+test("a new upload cannot replace a file that is already stored", async () => {
+  const { t, videoId, read, patch } = await seedUpload("failed");
   const start = (fileSize: number) =>
     t.action(api.videoActions.initiateVideoUpload, {
       videoId,
@@ -477,6 +496,8 @@ test("a new upload cannot replace the file a failed video kept", async () => {
       contentType: "video/mp4",
     }),
   ).rejects.toThrow(ConvexError);
+  await patch({ status: "uploading" });
+  await expect(start(FILE_SIZE + 1)).rejects.toThrow(ConvexError);
   expect((await read())?.s3Key).toBe("videos/cut.mp4");
 
   storedBytes = null;
@@ -517,4 +538,29 @@ test("a retry ignores the webhook of the asset it replaced", async () => {
   await t.run((ctx) => ctx.db.patch(videoId, { muxAssetId: undefined }));
   await t.mutation(internal.videos.clearMultipartUploadId, { videoId });
   expect((await read())?.uploadUpdatedAt).toBe(now);
+});
+
+test("a multipart upload that completes meanwhile is not replaced or given up", async () => {
+  for (const act of ["initiateVideoUpload", "markUploadFailed"] as const) {
+    storedBytes = null;
+    const { t, videoId, read, patch } = await seedUpload();
+    await patch(MULTIPART);
+    // Another client completes the upload right after storage said there is no file yet.
+    duringStorageCall("HeadObjectCommand", async () => {
+      storedBytes = FILE_SIZE;
+      await t.action(api.videoActions.completeMultipartUpload, { videoId, parts: PARTS });
+      throw Object.assign(new Error("missing"), { name: "NotFound" });
+    });
+    await (act === "markUploadFailed"
+      ? t.action(api.videoActions.markUploadFailed, { videoId })
+      : expect(
+          t.action(api.videoActions.initiateVideoUpload, {
+            videoId,
+            fileSize: FILE_SIZE + 1,
+            filename: "cut.mp4",
+            contentType: "video/mp4",
+          }),
+        ).rejects.toThrow(ConvexError));
+    expect(await read()).toMatchObject({ status: "uploading", s3Key: "videos/cut.mp4" });
+  }
 });

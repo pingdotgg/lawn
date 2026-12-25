@@ -12,11 +12,7 @@ import {
   assertTeamHasActiveSubscription,
   getVideoStorageBytes,
 } from "./billingHelpers";
-import {
-  ALREADY_UPLOADED_ERROR,
-  UNPROCESSED_FILE_ERROR,
-  assertVideoFileSizeAllowed,
-} from "./uploadLimits";
+import { ALREADY_UPLOADED_ERROR, assertVideoFileSizeAllowed } from "./uploadLimits";
 
 const workflowStatusValidator = v.union(
   v.literal("review"),
@@ -176,12 +172,23 @@ async function rewireStackBeforeDelete(ctx: MutationCtx, video: Doc<"videos">) {
 // `s3Key: null` means there was no upload yet. An action from before this proof existed sends neither.
 const uploadProof = {
   s3Key: v.optional(v.union(v.string(), v.null())),
+  // Sent by a report that found no complete file: it is outdated once the session was completed.
+  s3MultipartUploadId: v.optional(v.union(v.string(), v.null())),
   attempt: v.optional(v.number()),
 };
 
-function stillOwnsVideo(video: Doc<"videos">, proof: { s3Key?: string | null; attempt?: number }) {
+function stillOwnsVideo(
+  video: Doc<"videos">,
+  proof: { s3Key?: string | null; s3MultipartUploadId?: string | null; attempt?: number },
+) {
   const startingMux = video.status === "processing" && !video.muxAssetId;
   if (proof.attempt !== undefined) return startingMux && video.uploadUpdatedAt === proof.attempt;
+  if (
+    proof.s3MultipartUploadId !== undefined &&
+    (video.s3MultipartUploadId ?? null) !== proof.s3MultipartUploadId
+  ) {
+    return false;
+  }
   if (proof.s3Key !== undefined) {
     return video.status === "uploading" && (video.s3Key ?? null) === proof.s3Key;
   }
@@ -1220,9 +1227,9 @@ export const setUploadInfo = internalMutation({
   handler: async (ctx, args) => {
     const video = await ctx.db.get(args.videoId);
     if (!video) throw new ConvexError("Video not found");
-    // Replacing the key deletes the old file. A failed video that kept its file can be retried.
+    // Replacing the key deletes the old file, so never replace one that storage may have.
     const hasKeptFile =
-      video.status === "failed" &&
+      (video.status === "failed" || video.status === "uploading") &&
       video.s3Key &&
       !video.s3MultipartUploadId &&
       video.s3Key !== args.missingS3Key;
@@ -1282,7 +1289,8 @@ export const assertVideoUploadAllowed = internalQuery({
 
 /**
  * Records the real size and type of a file that is completely stored. Returns false when the video
- * moved on. Throws when the team has no room for it, which must not cost the user the file.
+ * moved on. When the team is over its limit, the video fails with the returned `error` but keeps
+ * its file. The real size counts either way, so nobody can store files the limit does not see.
  */
 export const reconcileUploadedObjectMetadata = internalMutation({
   args: {
@@ -1291,7 +1299,7 @@ export const reconcileUploadedObjectMetadata = internalMutation({
     contentType: v.string(),
     ...uploadProof,
   },
-  returns: v.boolean(),
+  returns: v.union(v.boolean(), v.object({ error: v.string() })),
   handler: async (ctx, args) => {
     const video = await ctx.db.get(args.videoId);
     if (!video || !stillOwnsVideo(video, args)) {
@@ -1310,10 +1318,13 @@ export const reconcileUploadedObjectMetadata = internalMutation({
     const actualSize = Number.isFinite(args.fileSize) ? Math.max(0, args.fileSize) : 0;
     const sizeDelta = actualSize - getVideoStorageBytes(video);
 
-    if (sizeDelta > 0) {
+    let error: string | undefined;
+    try {
+      // Also without new bytes: a retry must not get a file past a limit the team is already over.
       await assertTeamCanStoreBytes(ctx, project.teamId, sizeDelta);
-    } else {
-      await assertTeamHasActiveSubscription(ctx, project.teamId);
+    } catch (caught) {
+      if (!(caught instanceof ConvexError) || typeof caught.data !== "string") throw caught;
+      error = caught.data;
     }
 
     await ctx.db.patch(args.videoId, {
@@ -1325,6 +1336,10 @@ export const reconcileUploadedObjectMetadata = internalMutation({
       // Keeps the stale-upload sweep away. While processing, this field is the attempt's proof.
       ...(video.status === "uploading" ? { uploadUpdatedAt: Date.now() } : {}),
     });
+    if (error !== undefined) {
+      await keepUploadedFile(ctx, video, error);
+      return { error };
+    }
     return true;
   },
 });
@@ -1538,6 +1553,7 @@ export const listStaleUploadCandidates = internalQuery({
     return candidates.map((video) => ({
       videoId: video._id,
       s3Key: video.s3Key,
+      contentType: video.contentType,
     }));
   },
 });
@@ -1546,15 +1562,15 @@ export const claimStaleUpload = internalMutation({
   args: {
     videoId: v.id("videos"),
     cutoff: v.number(),
-    // Storage has the complete file. Only the client that should have reported it is gone.
-    // Missing from a sweep that started before a deploy: leave the upload to the next one.
-    isStored: v.optional(v.boolean()),
+    // The sweep checked that storage has no complete file. Missing from a sweep that started before
+    // a deploy: leave the upload to the next one.
+    isMissing: v.optional(v.literal(true)),
   },
   returns: v.boolean(),
   handler: async (ctx, args) => {
     const video = await ctx.db.get(args.videoId);
     if (
-      args.isStored === undefined ||
+      !args.isMissing ||
       !video ||
       video.status !== "uploading" ||
       (video.uploadUpdatedAt ?? video._creationTime) >= args.cutoff
@@ -1562,11 +1578,7 @@ export const claimStaleUpload = internalMutation({
       return false;
     }
 
-    if (args.isStored) {
-      await keepUploadedFile(ctx, video, UNPROCESSED_FILE_ERROR);
-    } else {
-      await failOrRollbackUpload(ctx, video, "Upload expired after a period of inactivity.");
-    }
+    await failOrRollbackUpload(ctx, video, "Upload expired after a period of inactivity.");
     return true;
   },
 });

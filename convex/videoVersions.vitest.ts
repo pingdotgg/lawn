@@ -1486,7 +1486,7 @@ test("stale provisional versions roll back even before storage is initiated", as
   const claimed = await t.mutation(internal.videos.claimStaleUpload, {
     videoId: v2,
     cutoff: Date.now() + 1000,
-    isStored: false,
+    isMissing: true,
   });
   expect(claimed).toBe(true);
 
