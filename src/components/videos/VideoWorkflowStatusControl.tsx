@@ -20,11 +20,6 @@ export const VIDEO_WORKFLOW_STATUS_OPTIONS: Array<{
   { value: "done", label: "Done" },
 ];
 
-function workflowStatusLabel(status: VideoWorkflowStatus) {
-  const option = VIDEO_WORKFLOW_STATUS_OPTIONS.find((item) => item.value === status);
-  return option?.label ?? "Review";
-}
-
 export function workflowStatusDotColor(status: VideoWorkflowStatus) {
   if (status === "done") return "bg-[#2d5a2d]";
   if (status === "rework") return "bg-[#ca8a04]";
@@ -37,7 +32,6 @@ export type VideoWorkflowStatusControlProps = {
   size?: "sm" | "lg";
   stopPropagation?: boolean;
   disabled?: boolean;
-  className?: string;
 };
 
 export function VideoWorkflowStatusControl({
@@ -46,7 +40,6 @@ export function VideoWorkflowStatusControl({
   size = "sm",
   stopPropagation = false,
   disabled = false,
-  className,
 }: VideoWorkflowStatusControlProps) {
   const handleClick = (event: MouseEvent) => {
     if (stopPropagation) {
@@ -66,7 +59,6 @@ export function VideoWorkflowStatusControl({
             "inline-flex items-center gap-1.5 font-bold tracking-wider uppercase transition-colors",
             disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:text-[#1a1a1a]",
             isLg ? "text-xs text-[#1a1a1a]" : "text-[10px] text-[#888]",
-            className,
           )}
           aria-label="Update review status"
           title="Update review status"
@@ -78,7 +70,7 @@ export function VideoWorkflowStatusControl({
               isLg ? "h-2.5 w-2.5" : "h-2 w-2",
             )}
           />
-          {workflowStatusLabel(status)}
+          {VIDEO_WORKFLOW_STATUS_OPTIONS.find((option) => option.value === status).label}
           <ChevronDown className={cn("opacity-50", isLg ? "h-3.5 w-3.5" : "h-3 w-3")} />
         </button>
       </DropdownMenuTrigger>

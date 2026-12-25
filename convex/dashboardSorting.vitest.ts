@@ -1,109 +1,43 @@
-/// <reference types="vite/client" />
-
-import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api } from "./_generated/api";
-import schema from "./schema";
-
-const modules = import.meta.glob("./**/*.ts");
+import { createTest, insertVideo, seedTeam } from "./test.setup";
 
 async function seedDashboardVideos() {
-  const t = convexTest(schema, modules);
+  const t = createTest();
   const seeded = await t.run(async (ctx) => {
-    const teamId = await ctx.db.insert("teams", {
-      name: "Garden",
-      slug: "garden",
-      ownerClerkId: "owner",
-      plan: "basic",
-    });
-    await ctx.db.insert("teamMembers", {
-      teamId,
-      userClerkId: "owner",
-      userEmail: "owner@example.com",
-      userName: "Owner",
-      role: "owner",
-    });
-    const projectId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
-    const alphaId = await ctx.db.insert("videos", {
-      projectId,
-      uploadedByClerkId: "owner",
-      uploaderName: "Owner",
-      title: "alpha",
-      visibility: "public",
-      publicId: "alpha",
-      status: "ready",
-      workflowStatus: "review",
-    });
-    const retiredId = await ctx.db.insert("videos", {
-      projectId,
-      uploadedByClerkId: "owner",
-      uploaderName: "Owner",
-      title: "aardvark retired version",
-      visibility: "public",
-      publicId: "retired",
-      status: "ready",
-      workflowStatus: "review",
-    });
-    const gammaId = await ctx.db.insert("videos", {
-      projectId,
-      uploadedByClerkId: "owner",
-      uploaderName: "Owner",
-      title: "gamma",
-      visibility: "public",
-      publicId: "gamma",
-      status: "ready",
-      workflowStatus: "review",
-    });
+    const team = await seedTeam(ctx);
+    const insert = (title: string) => insertVideo(ctx, team.projectId, { title, publicId: title });
+    const alphaId = await insert("alpha");
+    const retiredId = await insert("aardvark retired version");
+    const gammaId = await insert("gamma");
     await ctx.db.patch(retiredId, { supersededByVideoId: gammaId });
-    const betaId = await ctx.db.insert("videos", {
-      projectId,
-      uploadedByClerkId: "owner",
-      uploaderName: "Owner",
-      title: "beta",
-      visibility: "public",
-      publicId: "beta",
-      status: "ready",
-      workflowStatus: "review",
-    });
+    const betaId = await insert("beta");
     const beta = await ctx.db.get(betaId);
-    return {
-      teamId,
-      projectId,
-      alphaId,
-      retiredId,
-      gammaId,
-      betaId,
-      newestHeadUploadedAt: beta!._creationTime,
-    };
+    return { ...team, alphaId, gammaId, betaId, newestHeadUploadedAt: beta!._creationTime };
   });
-  return { t, seeded };
+  return { t, ...seeded };
 }
 
 test("video dashboard sorting defaults to newest heads only", async () => {
-  const { t, seeded } = await seedDashboardVideos();
+  const { t, projectId, alphaId, gammaId, betaId } = await seedDashboardVideos();
   const result = await t.withIdentity({ subject: "owner" }).query(api.videos.list, {
-    projectId: seeded.projectId,
+    projectId,
     paginationOpts: { cursor: null, numItems: 10 },
   });
 
-  expect(result.page.map((video) => video._id)).toEqual([
-    seeded.betaId,
-    seeded.gammaId,
-    seeded.alphaId,
-  ]);
-  expect(result.page.map((video) => video._id)).not.toContain(seeded.retiredId);
+  expect(result.page.map((video) => video._id)).toEqual([betaId, gammaId, alphaId]);
 });
 
 test("alphabetical video sorting stays correct across pages and excludes superseded versions", async () => {
-  const { t, seeded } = await seedDashboardVideos();
+  const { t, projectId } = await seedDashboardVideos();
   const authed = t.withIdentity({ subject: "owner" });
   const first = await authed.query(api.videos.list, {
-    projectId: seeded.projectId,
+    projectId,
     sort: "alphabetical",
     paginationOpts: { cursor: null, numItems: 2 },
   });
   const second = await authed.query(api.videos.list, {
-    projectId: seeded.projectId,
+    projectId,
     sort: "alphabetical",
     paginationOpts: { cursor: first.continueCursor, numItems: 2 },
   });
@@ -114,15 +48,12 @@ test("alphabetical video sorting stays correct across pages and excludes superse
     "beta",
     "gamma",
   ]);
-  expect([...first.page, ...second.page].map((video) => video._id)).not.toContain(seeded.retiredId);
 });
 
 test("folder recency uses its newest direct video without stored metadata", async () => {
-  const { t, seeded } = await seedDashboardVideos();
-  const projects = await t
-    .withIdentity({ subject: "owner" })
-    .query(api.projects.list, { teamId: seeded.teamId });
+  const { t, teamId, newestHeadUploadedAt } = await seedDashboardVideos();
+  const projects = await t.withIdentity({ subject: "owner" }).query(api.projects.list, { teamId });
 
   expect(projects).toHaveLength(1);
-  expect(projects[0].lastUploadedAt).toBe(seeded.newestHeadUploadedAt);
+  expect(projects[0].lastUploadedAt).toBe(newestHeadUploadedAt);
 });

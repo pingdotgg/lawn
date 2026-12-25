@@ -1,45 +1,18 @@
-/// <reference types="vite/client" />
-
-import { convexTest } from "convex-test";
-import { expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
 import { triggers } from "./functions";
-import schema from "./schema";
+import { createTest, insertVideo, OWNER, seedTeam } from "./test.setup";
 
-const modules = import.meta.glob("./**/*.ts");
-
-function videoFields(projectId: Id<"projects">, title: string) {
-  return {
-    projectId,
-    uploadedByClerkId: "owner",
-    uploaderName: "Owner",
-    title,
-    visibility: "public" as const,
-    publicId: title,
-    status: "ready" as const,
-    workflowStatus: "review" as const,
-  };
-}
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 // Seeds through the trigger-wrapped db, like real mutations do.
 async function seed() {
-  const t = convexTest(schema, modules);
+  const t = createTest();
   const ids = await t.run(async (rawCtx) => {
     const ctx = triggers.wrapDB(rawCtx);
-    const teamId = await ctx.db.insert("teams", {
-      name: "Garden",
-      slug: "garden",
-      ownerClerkId: "owner",
-      plan: "basic",
-    });
-    await ctx.db.insert("teamMembers", {
-      teamId,
-      userClerkId: "owner",
-      userEmail: "owner@example.com",
-      userName: "Owner",
-      role: "owner",
-    });
+    const { teamId, projectId: campaignId } = await seedTeam(ctx);
     const otherTeamId = await ctx.db.insert("teams", {
       name: "Other",
       slug: "other",
@@ -47,23 +20,22 @@ async function seed() {
       plan: "basic",
     });
 
-    const campaignId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
     const editsId = await ctx.db.insert("projects", {
       teamId,
       name: "Edits",
       parentId: campaignId,
     });
-    const finalCutId = await ctx.db.insert("videos", videoFields(editsId, "FinalCut_v2.mp4"));
-    const cafeId = await ctx.db.insert("videos", videoFields(campaignId, "Café interview"));
+    const finalCutId = await insertVideo(ctx, editsId, { title: "FinalCut_v2.mp4" });
+    const cafeId = await insertVideo(ctx, campaignId, { title: "Café interview" });
     const otherProjectId = await ctx.db.insert("projects", {
       teamId: otherTeamId,
       name: "Final secret",
     });
-    await ctx.db.insert("videos", videoFields(otherProjectId, "Final secret cut"));
+    await insertVideo(ctx, otherProjectId, { title: "Final secret cut" });
 
     return { teamId, campaignId, editsId, finalCutId, cafeId };
   });
-  const owner = t.withIdentity({ subject: "owner", email: "owner@example.com", name: "Owner" });
+  const owner = t.withIdentity(OWNER);
   return { t, owner, ...ids };
 }
 
@@ -101,14 +73,6 @@ test("search is scoped to teams the caller belongs to", async () => {
 
 test("renames and moves update entries, deletes remove them", async () => {
   vi.useFakeTimers();
-  try {
-    await renamesMovesAndDeletes();
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-async function renamesMovesAndDeletes() {
   const { t, owner, campaignId, editsId, finalCutId } = await seed();
   const search = (query: string) => owner.query(api.search.search, { teamSlug: "garden", query });
 
@@ -132,15 +96,15 @@ async function renamesMovesAndDeletes() {
   expect(await search("cafe")).toEqual([]);
   expect(await search("selects")).toEqual([]);
   expect(await search("campaign")).toEqual([]);
-}
+});
 
 test("only the latest version of a stack is searchable", async () => {
   const { t, owner, editsId, finalCutId } = await seed();
 
   const latestId = await t.run(async (rawCtx) => {
     const ctx = triggers.wrapDB(rawCtx);
-    const latestId = await ctx.db.insert("videos", {
-      ...videoFields(editsId, "FinalCut_v2.mp4"),
+    const latestId = await insertVideo(ctx, editsId, {
+      title: "FinalCut_v2.mp4",
       publicId: "final-v2",
       versionStackId: finalCutId,
       versionNumber: 2,

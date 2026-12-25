@@ -9,17 +9,15 @@ export function createShuttleController(
   },
 ) {
   let rate = video.playbackRate || 1;
-  let seekingPlayback = false;
   let timer: number | undefined;
   let previousTime = 0;
   let generation = 0;
 
   function playing() {
-    return seekingPlayback || !video.paused;
+    return timer !== undefined || !video.paused;
   }
 
   function stopSeeking() {
-    seekingPlayback = false;
     if (timer !== undefined) clock.cancel(timer);
     timer = undefined;
   }
@@ -32,7 +30,6 @@ export function createShuttleController(
   }
 
   function tick() {
-    if (!seekingPlayback) return;
     const now = clock.now();
     // Do not jump across the clip when a background tab is throttled.
     const elapsed = Math.min((now - previousTime) / 1000, 0.25);
@@ -55,7 +52,6 @@ export function createShuttleController(
     if (rate < 0 || rate > 16) {
       if (rate < 0 && video.currentTime <= 0) return pause();
       if (rate > 0 && video.ended) video.currentTime = 0;
-      seekingPlayback = true;
       video.pause();
       previousTime = clock.now();
       timer = clock.schedule(tick);
@@ -92,9 +88,8 @@ export function createShuttleController(
     },
     setRate(next: number) {
       const wasPlaying = playing();
-      stopSeeking();
       rate = next;
-      video.playbackRate = Math.min(Math.abs(next), 16);
+      video.playbackRate = next;
       if (wasPlaying) play();
       else onChange(false, rate);
     },
@@ -204,7 +199,7 @@ export function bindPlaybackShortcuts(
     heldK = false;
     direction = null;
   }
-  function inScope(target: EventTarget | null) {
+  function inScope(target: EventTarget | null): target is Element {
     return (
       target instanceof Element &&
       (boundary.contains(target) || (editor && target === document.body))
@@ -214,11 +209,7 @@ export function bindPlaybackShortcuts(
     pointerFocused = inScope(event.target);
   }
   function focusIn(event: FocusEvent) {
-    if (
-      !inScope(event.target) ||
-      (event.target instanceof Element && event.target.closest(INTERACTIVE))
-    )
-      reset();
+    if (!inScope(event.target) || event.target.closest(INTERACTIVE)) reset();
   }
   function keyDown(event: Event) {
     if (!(event instanceof KeyboardEvent)) return;
@@ -227,8 +218,7 @@ export function bindPlaybackShortcuts(
       reset();
     }
     if (!inScope(event.target)) return;
-    const target = event.target instanceof Element ? event.target : null;
-    const action = playbackShortcut(event, target, editor, editor && pointerFocused);
+    const action = playbackShortcut(event, event.target, editor, editor && pointerFocused);
     if (!action) {
       reset();
       return;

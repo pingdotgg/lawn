@@ -5,7 +5,7 @@ import { Doc, Id } from "./_generated/dataModel";
 import { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./functions";
 import { requireVideoAccess } from "./auth";
-import { generateUniqueToken, hashPassword, verifyPassword } from "./security";
+import { generateOpaqueToken, hashPassword, verifyPassword } from "./security";
 import { findShareLinkByToken, issueShareAccessGrant } from "./shareAccess";
 
 const shareLinkStatusValidator = v.union(
@@ -31,15 +31,10 @@ const shareLinkRateLimiter = new RateLimiter(components.rateLimiter, {
     rate: 120,
     period: MINUTE,
   },
-  passwordFailuresByToken: {
-    kind: "fixed window",
-    rate: 10,
-    period: MINUTE,
-  },
 });
 
-function normalizeProvidedPassword(password: string | null | undefined) {
-  if (password === undefined || password === null || password.length === 0) {
+function normalizeProvidedPassword(password: string | undefined) {
+  if (password === undefined || password.length === 0) {
     return undefined;
   }
 
@@ -48,18 +43,6 @@ function normalizeProvidedPassword(password: string | null | undefined) {
   }
 
   return password;
-}
-
-async function generateShareToken(ctx: MutationCtx) {
-  return await generateUniqueToken(
-    32,
-    async (candidate) =>
-      (await ctx.db
-        .query("shareLinks")
-        .withIndex("by_token", (q) => q.eq("token", candidate))
-        .unique()) !== null,
-    5,
-  );
 }
 
 async function deleteShareAccessGrantsForLink(ctx: MutationCtx, shareLinkId: Id<"shareLinks">) {
@@ -83,7 +66,7 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const { actor } = await requireVideoAccess(ctx, ctx.actor, args.videoId, "member");
 
-    const token = await generateShareToken(ctx);
+    const token = generateOpaqueToken(32);
     const expiresAt = args.expiresInDays
       ? Date.now() + args.expiresInDays * 24 * 60 * 60 * 1000
       : undefined;
@@ -119,16 +102,12 @@ export const list = query({
 
     const linksWithCreator = links.map((link) => ({
       _id: link._id,
-      _creationTime: link._creationTime,
-      videoId: link.videoId,
       token: link.token,
-      createdByClerkId: link.createdByClerkId,
       createdByName: link.createdByName,
       expiresAt: link.expiresAt,
       allowDownload: link.allowDownload,
       viewCount: link.viewCount,
       hasPassword: Boolean(link.passwordHash),
-      creatorName: link.createdByName,
       isExpired: link.expiresAt ? link.expiresAt < Date.now() : false,
     }));
 
@@ -146,46 +125,6 @@ export const remove = mutation({
 
     await deleteShareAccessGrantsForLink(ctx, args.linkId);
     await ctx.db.delete(args.linkId);
-  },
-});
-
-export const update = mutation({
-  args: {
-    linkId: v.id("shareLinks"),
-    expiresInDays: v.optional(v.union(v.number(), v.null())),
-    allowDownload: v.optional(v.boolean()),
-    password: v.optional(v.union(v.string(), v.null())),
-  },
-  handler: async (ctx, args) => {
-    const link = await ctx.db.get(args.linkId);
-    if (!link) throw new Error("Share link not found");
-
-    await requireVideoAccess(ctx, ctx.actor, link.videoId, "member");
-
-    const updates: Partial<Doc<"shareLinks">> = {};
-
-    if (args.expiresInDays !== undefined) {
-      updates.expiresAt = args.expiresInDays
-        ? Date.now() + args.expiresInDays * 24 * 60 * 60 * 1000
-        : undefined;
-    }
-
-    if (args.allowDownload !== undefined) {
-      updates.allowDownload = args.allowDownload;
-    }
-
-    if (args.password !== undefined) {
-      const normalizedPassword = normalizeProvidedPassword(args.password ?? undefined);
-      if (normalizedPassword) {
-        updates.passwordHash = await hashPassword(normalizedPassword);
-      } else {
-        updates.passwordHash = undefined;
-      }
-      updates.failedAccessAttempts = 0;
-      updates.lockedUntil = undefined;
-    }
-
-    await ctx.db.patch(args.linkId, updates);
   },
 });
 
@@ -265,10 +204,6 @@ export const issueAccessGrant = mutation({
       const passwordMatches = await verifyPassword(args.password ?? "", link.passwordHash);
 
       if (!passwordMatches) {
-        await shareLinkRateLimiter.limit(ctx, "passwordFailuresByToken", {
-          key: args.token,
-        });
-
         const failedAccessAttempts = (link.failedAccessAttempts ?? 0) + 1;
         const updates: Partial<Doc<"shareLinks">> = {
           failedAccessAttempts,
@@ -281,19 +216,13 @@ export const issueAccessGrant = mutation({
         await ctx.db.patch(link._id, updates);
         return { ok: false, grantToken: null };
       }
-
-      const successUpdates: Partial<Doc<"shareLinks">> = {};
-      if ((link.failedAccessAttempts ?? 0) > 0) {
-        successUpdates.failedAccessAttempts = 0;
-      }
-      if (link.lockedUntil !== undefined) {
-        successUpdates.lockedUntil = undefined;
-      }
-
-      await ctx.db.patch(link._id, { ...successUpdates, viewCount: link.viewCount + 1 });
-    } else {
-      await ctx.db.patch(link._id, { viewCount: link.viewCount + 1 });
     }
+
+    await ctx.db.patch(link._id, {
+      failedAccessAttempts: 0,
+      lockedUntil: undefined,
+      viewCount: link.viewCount + 1,
+    });
 
     const grantToken = await issueShareAccessGrant(ctx, link._id);
 

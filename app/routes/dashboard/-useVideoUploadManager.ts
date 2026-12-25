@@ -8,15 +8,13 @@ import { buildFileFingerprint, isFileTooLarge, formatMaxUploadSize } from "@/lib
 import {
   deleteUploadResumeSession,
   findUploadResumeSessionByFingerprint,
-  loadUploadResumeSession,
   type UploadCreationIntent,
-  uploadCreationIntentsMatch,
 } from "@/lib/uploadResumeDb";
 import {
   createAsyncTaskQueue,
   getUploadErrorMessage,
   isProcessingRetryError,
-  isResumableUploadError,
+  ResumableUploadError,
   startProcessing,
   uploadVideoFile,
 } from "@/lib/videoUpload";
@@ -36,16 +34,9 @@ export interface ManagedUploadItem {
   error?: string;
   bytesPerSecond?: number;
   estimatedSecondsRemaining?: number | null;
-  abortController?: AbortController;
+  abortController: AbortController;
   resuming?: boolean;
   canRetryProcessing?: boolean;
-}
-
-function createUploadId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID();
-  }
-  return Math.random().toString(36).slice(2);
 }
 
 function isMissingVideoError(error: unknown) {
@@ -60,7 +51,7 @@ function createQueuedUpload(
 ) {
   const tooLarge = isFileTooLarge(file.size);
   return {
-    id: createUploadId(),
+    id: crypto.randomUUID(),
     teamSlug,
     projectId,
     creationIntent,
@@ -102,10 +93,32 @@ export function useVideoUploadManager() {
     [],
   );
 
+  const patchUpload = useCallback(
+    (uploadId: string, fields: Partial<ManagedUploadItem>) => {
+      updateUploads((prev) =>
+        prev.map((upload) => (upload.id === uploadId ? { ...upload, ...fields } : upload)),
+      );
+    },
+    [updateUploads],
+  );
+
+  const completeUpload = useCallback(
+    (uploadId: string, creationIntent: UploadCreationIntent) => {
+      patchUpload(uploadId, { status: "complete", progress: 100, resuming: false });
+      setTimeout(
+        () => {
+          updateUploads((prev) => prev.filter((upload) => upload.id !== uploadId));
+        },
+        creationIntent.kind === "version" ? 10_000 : 3000,
+      );
+    },
+    [patchUpload, updateUploads],
+  );
+
   const processUpload = useCallback(
     async (queuedUpload: ManagedUploadItem) => {
       const { id: uploadId, file, creationIntent, abortController } = queuedUpload;
-      if (!abortController || abortController.signal.aborted || queuedUpload.status === "error") {
+      if (abortController.signal.aborted || queuedUpload.status === "error") {
         return undefined;
       }
 
@@ -128,31 +141,14 @@ export function useVideoUploadManager() {
         }
         return { fingerprint, existingResume };
       })().catch((error) => {
-        if (abortController.signal.aborted) {
-          updateUploads((prev) => prev.filter((upload) => upload.id !== uploadId));
-        } else {
-          updateUploads((prev) =>
-            prev.map((upload) =>
-              upload.id === uploadId
-                ? {
-                    ...upload,
-                    status: "error",
-                    error: getUploadErrorMessage(error, "Upload failed"),
-                  }
-                : upload,
-            ),
-          );
-        }
+        patchUpload(uploadId, {
+          status: "error",
+          error: getUploadErrorMessage(error, "Upload failed"),
+        });
         return undefined;
       });
       if (!preparedUpload) return undefined;
       const { fingerprint, existingResume } = preparedUpload;
-
-      updateUploads((prev) =>
-        prev.map((upload) =>
-          upload.id === uploadId ? { ...upload, resuming: Boolean(existingResume) } : upload,
-        ),
-      );
 
       const createVideoForIntent = async () => {
         if (creationIntent.kind === "version") {
@@ -183,28 +179,12 @@ export function useVideoUploadManager() {
           throw new Error("Upload cancelled");
         }
 
-        const loadedResume = await loadUploadResumeSession(createdVideoId);
-        let resumeSession =
-          loadedResume && uploadCreationIntentsMatch(loadedResume, creationIntent)
-            ? loadedResume
-            : existingResume;
-        if (loadedResume && !uploadCreationIntentsMatch(loadedResume, creationIntent)) {
-          await deleteUploadResumeSession(loadedResume.videoId);
-        }
-
-        const runUpload = async (videoId: Id<"videos">, currentResume: typeof resumeSession) => {
-          updateUploads((prev) =>
-            prev.map((upload) =>
-              upload.id === uploadId
-                ? {
-                    ...upload,
-                    videoId,
-                    status: "uploading",
-                    resuming: Boolean(currentResume),
-                  }
-                : upload,
-            ),
-          );
+        const runUpload = async (videoId: Id<"videos">, currentResume: typeof existingResume) => {
+          patchUpload(uploadId, {
+            videoId,
+            status: "uploading",
+            resuming: Boolean(currentResume),
+          });
 
           await uploadVideoFile({
             file,
@@ -219,45 +199,20 @@ export function useVideoUploadManager() {
             signal: abortController.signal,
             resumeSession: currentResume,
             fileFingerprint: fingerprint,
-            onResumingChange: (resuming) => {
-              updateUploads((prev) =>
-                prev.map((upload) => (upload.id === uploadId ? { ...upload, resuming } : upload)),
-              );
-            },
-            onProgress: (update) => {
-              updateUploads((prev) =>
-                prev.map((upload) =>
-                  upload.id === uploadId
-                    ? {
-                        ...upload,
-                        progress: update.progress,
-                        bytesPerSecond: update.bytesPerSecond,
-                        estimatedSecondsRemaining: update.estimatedSecondsRemaining,
-                      }
-                    : upload,
-                ),
-              );
-            },
-            onProcessing: () => {
-              updateUploads((prev) =>
-                prev.map((upload) =>
-                  upload.id === uploadId
-                    ? {
-                        ...upload,
-                        status: "processing",
-                        progress: 100,
-                        bytesPerSecond: 0,
-                        estimatedSecondsRemaining: 0,
-                      }
-                    : upload,
-                ),
-              );
-            },
+            onResumingChange: (resuming) => patchUpload(uploadId, { resuming }),
+            onProgress: (update) => patchUpload(uploadId, update),
+            onProcessing: () =>
+              patchUpload(uploadId, {
+                status: "processing",
+                progress: 100,
+                bytesPerSecond: 0,
+                estimatedSecondsRemaining: 0,
+              }),
           });
         };
 
         try {
-          await runUpload(createdVideoId, resumeSession);
+          await runUpload(createdVideoId, existingResume);
         } catch (error) {
           if (!existingResume || !isMissingVideoError(error)) {
             throw error;
@@ -267,52 +222,22 @@ export function useVideoUploadManager() {
           activeVideoIdsRef.current.delete(createdVideoId);
           createdVideoId = await createVideoForIntent();
           activeVideoIdsRef.current.add(createdVideoId);
-          resumeSession = undefined;
-          await runUpload(createdVideoId, resumeSession);
+          await runUpload(createdVideoId, undefined);
         }
 
-        updateUploads((prev) =>
-          prev.map((upload) =>
-            upload.id === uploadId
-              ? { ...upload, status: "complete", progress: 100, resuming: false }
-              : upload,
-          ),
-        );
-
-        setTimeout(
-          () => {
-            updateUploads((prev) => prev.filter((upload) => upload.id !== uploadId));
-          },
-          creationIntent.kind === "version" ? 10_000 : 3000,
-        );
+        completeUpload(uploadId, creationIntent);
 
         return createdVideoId;
       } catch (error) {
         const errorMessage = getUploadErrorMessage(error, "Upload failed");
-        const cancelled = abortController.signal.aborted;
-        const resumable = isResumableUploadError(error);
+        const resumable = error instanceof ResumableUploadError;
         const canRetryProcessing = isProcessingRetryError(error);
 
-        updateUploads((prev) =>
-          prev.map((upload) =>
-            upload.id === uploadId
-              ? {
-                  ...upload,
-                  status: cancelled ? "pending" : "error",
-                  error: cancelled ? undefined : errorMessage,
-                  canRetryProcessing,
-                }
-              : upload,
-          ),
-        );
+        patchUpload(uploadId, { status: "error", error: errorMessage, canRetryProcessing });
 
-        if (cancelled) {
+        if (abortController.signal.aborted) {
           if (createdVideoId) {
-            try {
-              await deleteUploadResumeSession(createdVideoId);
-            } catch (cleanupError) {
-              console.error(cleanupError);
-            }
+            await deleteUploadResumeSession(createdVideoId);
             try {
               await abortVideoUpload({ videoId: createdVideoId });
             } catch (cleanupError) {
@@ -321,13 +246,8 @@ export function useVideoUploadManager() {
               }
             }
           }
-          updateUploads((prev) => prev.filter((upload) => upload.id !== uploadId));
         } else if (createdVideoId && !resumable && !canRetryProcessing) {
-          try {
-            await deleteUploadResumeSession(createdVideoId);
-          } catch (cleanupError) {
-            console.error(cleanupError);
-          }
+          await deleteUploadResumeSession(createdVideoId);
           try {
             await markUploadFailed({ videoId: createdVideoId });
           } catch (cleanupError) {
@@ -350,7 +270,8 @@ export function useVideoUploadManager() {
       markUploadComplete,
       markUploadFailed,
       abortVideoUpload,
-      updateUploads,
+      patchUpload,
+      completeUpload,
     ],
   );
 
@@ -362,11 +283,7 @@ export function useVideoUploadManager() {
 
       updateUploads((prev) => [...prev, ...queuedUploads]);
       await Promise.all(
-        queuedUploads.map((upload) =>
-          upload.status === "error"
-            ? Promise.resolve(undefined)
-            : uploadQueue.add(() => processUpload(upload)),
-        ),
+        queuedUploads.map((upload) => uploadQueue.add(() => processUpload(upload))),
       );
     },
     [processUpload, updateUploads, uploadQueue],
@@ -392,7 +309,6 @@ export function useVideoUploadManager() {
       );
 
       updateUploads((prev) => [...prev, queuedUpload]);
-      if (queuedUpload.status === "error") return undefined;
       return await uploadQueue.add(() => processUpload(queuedUpload));
     },
     [processUpload, updateUploads, uploadQueue],
@@ -407,16 +323,14 @@ export function useVideoUploadManager() {
         return;
       }
 
-      if (upload?.abortController) {
-        upload.abortController.abort();
-      }
+      upload?.abortController.abort();
       if (upload?.videoId) {
         abortVideoUpload({ videoId: upload.videoId }).catch((error) => {
           if (!isMissingVideoError(error)) {
             console.error(error);
           }
         });
-        deleteUploadResumeSession(upload.videoId).catch(console.error);
+        void deleteUploadResumeSession(upload.videoId);
       }
       updateUploads((prev) => prev.filter((item) => item.id !== uploadId));
     },
@@ -428,56 +342,26 @@ export function useVideoUploadManager() {
       const upload = uploadsRef.current.find((item) => item.id === uploadId);
       if (!upload?.videoId || !upload.canRetryProcessing) return;
 
-      updateUploads((prev) =>
-        prev.map((item) =>
-          item.id === uploadId
-            ? {
-                ...item,
-                status: "processing",
-                error: undefined,
-                canRetryProcessing: false,
-              }
-            : item,
-        ),
-      );
+      patchUpload(uploadId, {
+        status: "processing",
+        error: undefined,
+        canRetryProcessing: false,
+      });
 
       try {
         await startProcessing(markUploadComplete, upload.videoId);
         await deleteUploadResumeSession(upload.videoId);
-        updateUploads((prev) =>
-          prev.map((item) =>
-            item.id === uploadId
-              ? { ...item, status: "complete", progress: 100, resuming: false }
-              : item,
-          ),
-        );
-        setTimeout(
-          () => {
-            updateUploads((prev) => prev.filter((item) => item.id !== uploadId));
-          },
-          upload.creationIntent.kind === "version" ? 10_000 : 3000,
-        );
+        completeUpload(uploadId, upload.creationIntent);
       } catch (error) {
         const errorMessage = getUploadErrorMessage(error, "Processing failed");
         const canRetryProcessing = isProcessingRetryError(error);
         if (!canRetryProcessing) {
           await deleteUploadResumeSession(upload.videoId);
         }
-        updateUploads((prev) =>
-          prev.map((item) =>
-            item.id === uploadId
-              ? {
-                  ...item,
-                  status: "error",
-                  error: errorMessage,
-                  canRetryProcessing,
-                }
-              : item,
-          ),
-        );
+        patchUpload(uploadId, { status: "error", error: errorMessage, canRetryProcessing });
       }
     },
-    [markUploadComplete, updateUploads],
+    [markUploadComplete, patchUpload, completeUpload],
   );
 
   return {

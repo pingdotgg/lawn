@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import { useConvex, useQuery } from "convex/react";
@@ -86,13 +86,24 @@ function Highlight({ text, words }: { text: string; words: string[] }) {
   return [...parts, text.slice(ranges.at(-1)![1])];
 }
 
-function Group({ heading, children }: { heading: string; children: ReactNode }) {
+function Group({
+  heading,
+  items,
+  words,
+}: {
+  heading: string;
+  items: PaletteItem[];
+  words: string[];
+}) {
+  if (items.length === 0) return null;
   return (
     <Command.Group
       heading={heading}
       className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:text-[#888]"
     >
-      {children}
+      {items.map((item) => (
+        <Item key={item.value} item={item} words={words} />
+      ))}
     </Command.Group>
   );
 }
@@ -117,8 +128,7 @@ function Item({ item, words }: { item: PaletteItem; words: string[] }) {
 }
 
 export function CommandPalette({ teamSlug, teamRole }: { teamSlug?: string; teamRole?: TeamRole }) {
-  const palette = useCommandPalette();
-  const open = palette?.open ?? false;
+  const { open, setOpen, pageCommands } = useCommandPalette();
   const convex = useConvex();
   const navigate = useNavigate();
   const { requestUpload } = useDashboardUploadContext();
@@ -140,7 +150,6 @@ export function CommandPalette({ teamSlug, teamRole }: { teamSlug?: string; team
   const searching = Boolean(teamSlug && trimmed);
   const pending = searching && (liveResults === undefined || term !== trimmed);
 
-  const setOpen = (next: boolean) => palette?.setOpen(next);
   // Every close path (Escape, selection, the Cmd/Ctrl+K toggle) starts fresh next time.
   useEffect(() => {
     if (!open) setSearch("");
@@ -217,7 +226,7 @@ export function CommandPalette({ teamSlug, teamRole }: { teamSlug?: string; team
           },
         ]
       : []),
-    ...(palette?.pageCommands ?? []).map((command) => ({
+    ...pageCommands.map((command) => ({
       ...command,
       run: runAndClose(command.run),
     })),
@@ -357,27 +366,13 @@ export function CommandPalette({ teamSlug, teamRole }: { teamSlug?: string; team
                     No results
                   </Command.Empty>
                 )}
-                {commandItems.length > 0 && (
-                  <Group heading="Commands">
-                    {commandItems.map((item) => (
-                      <Item key={item.value} item={item} words={words} />
-                    ))}
-                  </Group>
-                )}
-                {fileItems.length > 0 && (
-                  <Group heading={searching ? "Folders and videos" : "Recent videos"}>
-                    {fileItems.map((item) => (
-                      <Item key={item.value} item={item} words={words} />
-                    ))}
-                  </Group>
-                )}
-                {teamItems.length > 0 && (
-                  <Group heading="Teams">
-                    {teamItems.map((item) => (
-                      <Item key={item.value} item={item} words={words} />
-                    ))}
-                  </Group>
-                )}
+                <Group heading="Commands" items={commandItems} words={words} />
+                <Group
+                  heading={searching ? "Folders and videos" : "Recent videos"}
+                  items={fileItems}
+                  words={words}
+                />
+                <Group heading="Teams" items={teamItems} words={words} />
               </Command.List>
             </Command>
           </DialogPrimitive.Content>

@@ -4,16 +4,10 @@ import type { ConvexReactClient } from "convex/react";
 import { getFunctionName } from "convex/server";
 import { api } from "@convex/_generated/api";
 import { createRoutePrewarmIntent } from "@/lib/useRoutePrewarmIntent";
-import {
-  makeRouteQuerySpec,
-  prewarmSpecs,
-  resetPrewarmDedupeForTests,
-} from "@/lib/convexRouteData";
+import { makeRouteQuerySpec, prewarmSpecs } from "@/lib/convexRouteData";
 import { prewarmTeam } from "../../app/routes/dashboard/-team.data";
 
 test("prewarmSpecs dedupes within the dedupe window", () => {
-  resetPrewarmDedupeForTests();
-
   const calls: Array<{ name: string; args: unknown }> = [];
   const convex = {
     prewarmQuery: ({ query, args }: { query: typeof api.teams.list; args: {} }) => {
@@ -32,12 +26,9 @@ test("prewarmSpecs dedupes within the dedupe window", () => {
 
 test("route prewarm intent handlers debounce repeated intent events", async () => {
   let calls = 0;
-  const intent = createRoutePrewarmIntent(
-    () => {
-      calls += 1;
-    },
-    { debounceMs: 20 },
-  );
+  const intent = createRoutePrewarmIntent(() => {
+    calls += 1;
+  }, 20);
 
   intent.handlers.onMouseEnter();
   intent.handlers.onFocus();
@@ -55,8 +46,6 @@ test("route prewarm intent handlers debounce repeated intent events", async () =
 });
 
 test("team dependent prewarm skips dependent query when resolveContext has no team", async () => {
-  resetPrewarmDedupeForTests();
-
   const calls: Array<{ name: string; args: unknown }> = [];
 
   const convex = {

@@ -78,7 +78,8 @@ triggers.register("videos", async (ctx, { oldDoc, newDoc }) => {
 //
 // Authentication happens here, once, at the entry point. Handlers receive the
 // result as `ctx.actor` (null when signed out) and pass it explicitly to the
-// access checks in convex/auth.ts. Nothing downstream reads `ctx.auth`.
+// access checks in convex/auth.ts. Nothing downstream reads `ctx.auth`, except
+// `teams.deleteTeamData`, which checks the session again.
 
 const sessionQuery = customQuery(
   rawQuery,
@@ -210,8 +211,8 @@ const agentAction = customAction(rawInternalAction, {
 //
 // `agentTwinQuery(videos.get)` registers an internal function with the same
 // validators and handler as `videos.get`, plus the `agentConnectionId` arg.
-// convex/agentApi.ts is the only place these are used: it is the allowlist of
-// what an agent can reach.
+// convex/agentApi.ts and convex/agentActions.ts are the only places these are
+// used: together they are the allowlist of what an agent can reach.
 
 function definitionOf(registered: object) {
   const definition = definitions.get(registered);

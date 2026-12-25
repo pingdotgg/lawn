@@ -4,21 +4,15 @@ import type { Id } from "@convex/_generated/dataModel";
 import {
   uploadCreationIntentsMatch,
   type MultipartUploadResumeSession,
+  type UploadCreationIntent,
 } from "@/lib/uploadResumeDb";
 
 function session(overrides: Partial<MultipartUploadResumeSession>): MultipartUploadResumeSession {
   return {
     videoId: "video_1" as Id<"videos">,
-    fileName: "cut.mp4",
-    fileSize: 100,
-    fileLastModified: 123,
+    creationIntent: { kind: "standalone", projectId: "project_1" as Id<"projects"> },
     fileFingerprint: "fingerprint",
-    strategy: "multipart",
     uploadId: "upload",
-    s3Key: "key",
-    partSizeBytes: 50,
-    partCount: 2,
-    completedParts: [],
     updatedAt: Date.now(),
     ...overrides,
   };
@@ -32,10 +26,17 @@ test("standalone and version upload intents cannot cross-resume", () => {
     creationIntent: { kind: "standalone", projectId },
   });
   const version = session({
-    creationIntent: { kind: "version", versionStackId },
+    creationIntent: { kind: "version", sourceVideoId, versionStackId },
   });
 
   assert.equal(uploadCreationIntentsMatch(standalone, { kind: "standalone", projectId }), true);
+  assert.equal(
+    uploadCreationIntentsMatch(standalone, {
+      kind: "standalone",
+      projectId: "project_2" as Id<"projects">,
+    }),
+    false,
+  );
   assert.equal(
     uploadCreationIntentsMatch(standalone, {
       kind: "version",
@@ -71,48 +72,17 @@ test("standalone and version upload intents cannot cross-resume", () => {
   );
 });
 
-test("legacy version sessions fall back to their exact source video", () => {
-  const sourceVideoId = "video_source" as Id<"videos">;
-  const legacyVersion = session({
-    creationIntent: { kind: "version", sourceVideoId },
-  });
-
-  assert.equal(
-    uploadCreationIntentsMatch(legacyVersion, {
-      kind: "version",
-      sourceVideoId,
-      versionStackId: "video_stack" as Id<"videos">,
-    }),
-    true,
-  );
-  assert.equal(
-    uploadCreationIntentsMatch(legacyVersion, {
-      kind: "version",
-      sourceVideoId: "video_other" as Id<"videos">,
-      versionStackId: "video_stack" as Id<"videos">,
-    }),
-    false,
-  );
-});
-
-test("legacy resume sessions remain standalone and project-scoped", () => {
+test("records without a usable intent never match and never throw", () => {
   const projectId = "project_1" as Id<"projects">;
-  const legacy = session({ projectId });
-
-  assert.equal(uploadCreationIntentsMatch(legacy, { kind: "standalone", projectId }), true);
-  assert.equal(
-    uploadCreationIntentsMatch(legacy, {
-      kind: "standalone",
-      projectId: "project_2" as Id<"projects">,
-    }),
-    false,
-  );
-  assert.equal(
-    uploadCreationIntentsMatch(legacy, {
-      kind: "version",
-      sourceVideoId: "video_source" as Id<"videos">,
-      versionStackId: "video_stack" as Id<"videos">,
-    }),
-    false,
-  );
+  const id = "video_stack" as Id<"videos">;
+  const incomplete = { kind: "version", sourceVideoId: id } as UploadCreationIntent;
+  for (const creationIntent of [undefined, incomplete]) {
+    const stored = session({ creationIntent });
+    for (const intent of [
+      { kind: "standalone", projectId },
+      { kind: "version", sourceVideoId: id, versionStackId: id },
+    ] satisfies UploadCreationIntent[]) {
+      assert.equal(uploadCreationIntentsMatch(stored, intent), false);
+    }
+  }
 });

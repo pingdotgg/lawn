@@ -1,17 +1,6 @@
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { cn } from "@/lib/utils";
+import { cn, getInitials } from "@/lib/utils";
 import type { VideoWatcher } from "@/lib/useVideoPresence";
-
-function initials(name: string) {
-  const cleaned = name.trim();
-  if (!cleaned) return "??";
-
-  const pieces = cleaned.split(/\s+/).slice(0, 2);
-  return pieces
-    .map((piece) => piece[0]?.toUpperCase() ?? "")
-    .join("")
-    .slice(0, 2);
-}
 
 export function VideoWatchers({
   watchers,
@@ -37,7 +26,7 @@ export function VideoWatchers({
               <AvatarImage src={watcher.avatarUrl} alt={watcher.displayName} />
             ) : null}
             <AvatarFallback className="bg-[#e8e8e0] text-[8px] leading-none font-bold text-[#1a1a1a]">
-              {initials(watcher.displayName)}
+              {getInitials(watcher.displayName)}
             </AvatarFallback>
           </Avatar>
         ))}

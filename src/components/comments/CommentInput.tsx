@@ -1,5 +1,3 @@
-"use client";
-
 import { useState, useRef, useEffect } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
@@ -16,7 +14,6 @@ interface CommentInputProps {
   onCancel?: () => void;
   autoFocus?: boolean;
   placeholder?: string;
-  showTimestamp?: boolean;
   variant?: "default" | "seamless";
 }
 
@@ -28,7 +25,6 @@ export function CommentInput({
   onCancel,
   autoFocus = false,
   placeholder,
-  showTimestamp = false,
   variant = "default",
 }: CommentInputProps) {
   const [text, setText] = useState("");
@@ -36,10 +32,7 @@ export function CommentInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const createComment = useMutation(api.comments.create);
 
-  const defaultPlaceholder = showTimestamp
-    ? `Comment at ${formatTimestamp(timestampSeconds)}...`
-    : "Add a comment...";
-  const finalPlaceholder = placeholder || defaultPlaceholder;
+  const finalPlaceholder = placeholder || `Comment at ${formatTimestamp(timestampSeconds)}...`;
 
   useEffect(() => {
     if (textareaRef.current) {
@@ -104,13 +97,7 @@ export function CommentInput({
         }
         rows={3}
       />
-      <div
-        className={
-          variant === "seamless"
-            ? "absolute right-3 bottom-3 flex items-center gap-2"
-            : "absolute right-3 bottom-3 flex items-center gap-2"
-        }
-      >
+      <div className="absolute right-3 bottom-3 flex items-center gap-2">
         {onCancel && (
           <Button
             type="button"

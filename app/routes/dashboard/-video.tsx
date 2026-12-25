@@ -2,7 +2,7 @@ import { VideoEditorLayout } from "@/components/video-player/VideoEditorLayout";
 import { useConvex, useMutation, useAction } from "convex/react";
 import { api } from "@convex/_generated/api";
 import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
-import { useState, useCallback, useEffect, useRef } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -94,18 +94,8 @@ function versionStatusLabel(status: string) {
 }
 
 function focusNearestSurvivingVersion(deleteItem: HTMLElement) {
-  const deletingRow = deleteItem.closest<HTMLElement>("[data-version-row]");
-  const rowContainer = deletingRow?.parentElement;
-  if (!deletingRow || !rowContainer) return;
-
-  const versionRows = Array.from(rowContainer.children).filter(
-    (child): child is HTMLElement =>
-      child instanceof HTMLElement && child.dataset.versionRow !== undefined,
-  );
-  const deletingIndex = versionRows.indexOf(deletingRow);
-  if (deletingIndex === -1) return;
-
-  const nearestRow = versionRows[deletingIndex + 1] ?? versionRows[deletingIndex - 1];
+  const deletingRow = deleteItem.closest("[data-version-row]");
+  const nearestRow = deletingRow?.nextElementSibling ?? deletingRow?.previousElementSibling;
   nearestRow?.querySelector<HTMLElement>("[data-version-radio-item]")?.focus();
 }
 
@@ -198,7 +188,7 @@ function VersionSelector({
   onDelete,
   compact = false,
 }: {
-  versions: Array<VideoVersion> | undefined;
+  versions: Array<VideoVersion>;
   currentVideoId: Id<"videos">;
   currentVersionNumber: number;
   teamSlug: string;
@@ -216,7 +206,7 @@ function VersionSelector({
     }
   }, [deletingVideoId, versions]);
   const displayedVersions = deletingVideoId ? lastSettledVersionsRef.current : versions;
-  const deletingVersionNumber = displayedVersions?.find(
+  const deletingVersionNumber = displayedVersions.find(
     (version) => version._id === deletingVideoId,
   )?.versionNumber;
   const deletionPending = deletingVideoId !== null;
@@ -237,7 +227,7 @@ function VersionSelector({
             aria-label={triggerLabel}
             aria-busy={deletionPending}
           >
-            {deletionPending || displayedVersions === undefined ? (
+            {deletionPending ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
               <Layers3 className="h-4 w-4" aria-hidden="true" />
@@ -248,26 +238,20 @@ function VersionSelector({
         <DropdownMenuContent align="end" className="min-w-52" aria-busy={deletionPending}>
           <DropdownMenuLabel>Video versions</DropdownMenuLabel>
           <DropdownMenuSeparator />
-          {displayedVersions === undefined ? (
-            <DropdownMenuItem disabled>Loading versions…</DropdownMenuItem>
-          ) : displayedVersions.length === 0 ? (
-            <DropdownMenuItem disabled>No versions available</DropdownMenuItem>
-          ) : (
-            <DropdownMenuRadioGroup value={currentVideoId}>
-              {displayedVersions.map((version) => (
-                <VersionSelectorOption
-                  key={version._id}
-                  version={version}
-                  teamSlug={teamSlug}
-                  currentVideoId={currentVideoId}
-                  onSelect={onSelect}
-                  canDelete={canDelete}
-                  deletingVideoId={deletingVideoId}
-                  onDelete={onDelete}
-                />
-              ))}
-            </DropdownMenuRadioGroup>
-          )}
+          <DropdownMenuRadioGroup value={currentVideoId}>
+            {displayedVersions.map((version) => (
+              <VersionSelectorOption
+                key={version._id}
+                version={version}
+                teamSlug={teamSlug}
+                currentVideoId={currentVideoId}
+                onSelect={onSelect}
+                canDelete={canDelete}
+                deletingVideoId={deletingVideoId}
+                onDelete={onDelete}
+              />
+            ))}
+          </DropdownMenuRadioGroup>
         </DropdownMenuContent>
       </DropdownMenu>
       {deletionPending && (
@@ -374,7 +358,6 @@ export default function VideoPage() {
   const playerRef = useRef<VideoPlayerHandle | null>(null);
   const deletePendingRef = useRef(false);
   const muxRecoveryVideoIdRef = useRef<Id<"videos"> | null>(null);
-  const playbackRetryTimeoutRef = useRef<number | null>(null);
   const isPlayable = video?.status === "ready" && Boolean(video?.muxPlaybackId);
   const muxPlaybackId = isPlayable ? (video?.muxPlaybackId ?? null) : null;
   const muxPlaybackSource = selectMuxPlaybackSource({
@@ -439,7 +422,6 @@ export default function VideoPage() {
     ? null
     : selectDashboardPlaybackUrl({
         preferredSource,
-        muxPlaybackReady: isPlayable,
         muxUrl: playbackUrl,
         originalUrl: usableOriginalPlaybackUrl,
       });
@@ -448,7 +430,6 @@ export default function VideoPage() {
   const isUsingOriginalFallback = Boolean(
     activePlaybackUrl && activePlaybackUrl === originalPlaybackUrl && !playbackUrl,
   );
-  const isWaitingForMuxAfterOriginalFailure = originalPlaybackFailed && !playbackUrl;
   const activePlaybackResume =
     playbackResume && playbackResume.videoId === resolvedVideoId ? playbackResume : null;
   const activeOriginalPlaybackIssue =
@@ -474,7 +455,6 @@ export default function VideoPage() {
   });
   const { watchers } = useVideoPresence({
     videoId: resolvedVideoId,
-    enabled: Boolean(resolvedVideoId),
   });
 
   useEffect(() => {
@@ -484,6 +464,9 @@ export default function VideoPage() {
       setTitleEdit((edit) => (edit?.videoId === resolvedVideoId ? edit : null));
     }
     setRetryFailedProcessingError(null);
+  }, [resolvedVideoId]);
+
+  useEffect(() => {
     setSourcePreference(null);
     setFailedOriginalVideoId(null);
     setOriginalPlaybackIssue(null);
@@ -497,31 +480,7 @@ export default function VideoPage() {
     setOriginalPlaybackLoadError(null);
     setOriginalPlaybackRequest(null);
     muxRecoveryVideoIdRef.current = null;
-    if (playbackRetryTimeoutRef.current !== null) {
-      window.clearTimeout(playbackRetryTimeoutRef.current);
-      playbackRetryTimeoutRef.current = null;
-    }
-  }, [resolvedVideoId]);
-
-  useEffect(() => {
-    if (video?.status !== "failed") return;
-    setSourcePreference(null);
-    setFailedOriginalVideoId(null);
-    setOriginalPlaybackIssue(null);
-    setPlaybackResume(null);
-    setPlaybackLoadError(null);
-    setPlaybackRequest(null);
-    setLoadingPlaybackVideoId(null);
-    setOriginalPlayback(null);
-    setLoadingOriginalPlaybackRequest(null);
-    setOriginalPlaybackLoadError(null);
-    setOriginalPlaybackRequest(null);
-    muxRecoveryVideoIdRef.current = null;
-    if (playbackRetryTimeoutRef.current !== null) {
-      window.clearTimeout(playbackRetryTimeoutRef.current);
-      playbackRetryTimeoutRef.current = null;
-    }
-  }, [video?.status]);
+  }, [processingFailed, resolvedVideoId]);
 
   useEffect(() => {
     if (shouldCanonicalize && context) {
@@ -571,6 +530,7 @@ export default function VideoPage() {
 
     let cancelled = false;
     let recovered = false;
+    let retryTimeoutId: number | undefined;
     const request = playbackRequest;
     setLoadingPlaybackVideoId(resolvedVideoId);
     setPlaybackLoadError(null);
@@ -599,8 +559,7 @@ export default function VideoPage() {
           muxRecoveryVideoIdRef.current === resolvedVideoId &&
           request.attempt < MAX_AUTOMATIC_PLAYBACK_ATTEMPTS
         ) {
-          playbackRetryTimeoutRef.current = window.setTimeout(() => {
-            playbackRetryTimeoutRef.current = null;
+          retryTimeoutId = window.setTimeout(() => {
             setPlaybackRequest({
               videoId: resolvedVideoId,
               playbackId: request.playbackId,
@@ -611,29 +570,16 @@ export default function VideoPage() {
       })
       .finally(() => {
         if (cancelled) return;
-        setLoadingPlaybackVideoId((loadingVideoId) =>
-          loadingVideoId === resolvedVideoId ? null : loadingVideoId,
-        );
+        setLoadingPlaybackVideoId(null);
         if (recovered) {
-          setPlaybackRequest((current) =>
-            current?.videoId === request.videoId &&
-            current.playbackId === request.playbackId &&
-            current.attempt === request.attempt
-              ? null
-              : current,
-          );
+          setPlaybackRequest(null);
         }
       });
 
     return () => {
       cancelled = true;
-      setLoadingPlaybackVideoId((loadingVideoId) =>
-        loadingVideoId === resolvedVideoId ? null : loadingVideoId,
-      );
-      if (playbackRetryTimeoutRef.current !== null) {
-        window.clearTimeout(playbackRetryTimeoutRef.current);
-        playbackRetryTimeoutRef.current = null;
-      }
+      setLoadingPlaybackVideoId(null);
+      window.clearTimeout(retryTimeoutId);
     };
   }, [getPlaybackSession, muxPlaybackId, playbackRequest, resolvedVideoId]);
 
@@ -649,21 +595,15 @@ export default function VideoPage() {
       attempt: originalPlaybackRequestAttempt,
     };
     setLoadingOriginalPlaybackRequest(request);
-    setOriginalPlaybackLoadError((error) =>
-      error?.videoId === request.videoId && error.attempt === request.attempt ? null : error,
-    );
+    setOriginalPlaybackLoadError(null);
 
     void getOriginalPlaybackUrl({ videoId: resolvedVideoId })
       .then((result) => {
         if (cancelled) return;
         setOriginalPlayback({ ...request, url: result.url });
-        setFailedOriginalVideoId((failedVideoId) =>
-          failedVideoId === request.videoId ? null : failedVideoId,
-        );
-        setOriginalPlaybackIssue((issue) => (issue?.videoId === request.videoId ? null : issue));
-        setOriginalPlaybackLoadError((error) =>
-          error?.videoId === request.videoId && error.attempt === request.attempt ? null : error,
-        );
+        setFailedOriginalVideoId(null);
+        setOriginalPlaybackIssue(null);
+        setOriginalPlaybackLoadError(null);
       })
       .catch(() => {
         if (cancelled) return;
@@ -674,20 +614,12 @@ export default function VideoPage() {
       })
       .finally(() => {
         if (cancelled) return;
-        setLoadingOriginalPlaybackRequest((loadingRequest) =>
-          loadingRequest?.videoId === request.videoId && loadingRequest.attempt === request.attempt
-            ? null
-            : loadingRequest,
-        );
+        setLoadingOriginalPlaybackRequest(null);
       });
 
     return () => {
       cancelled = true;
-      setLoadingOriginalPlaybackRequest((loadingRequest) =>
-        loadingRequest?.videoId === request.videoId && loadingRequest.attempt === request.attempt
-          ? null
-          : loadingRequest,
-      );
+      setLoadingOriginalPlaybackRequest(null);
     };
   }, [
     getOriginalPlaybackUrl,
@@ -697,115 +629,82 @@ export default function VideoPage() {
     shouldRequestOriginalPlayback,
   ]);
 
-  const handleTimeUpdate = useCallback((time: number) => {
-    setCurrentTime(time);
-  }, []);
+  const handleOriginalPlaybackIssue = (issue: VideoPlaybackIssue) => {
+    if (!resolvedVideoId) return;
+    setPlaybackResume({
+      videoId: resolvedVideoId,
+      currentTime: issue.currentTime,
+      wasPlaying: issue.wasPlaying,
+    });
+    setFailedOriginalVideoId(resolvedVideoId);
+    setOriginalPlaybackIssue({ videoId: resolvedVideoId, type: issue.type });
+    setSourcePreference({ videoId: resolvedVideoId, source: "mux720" });
+    muxRecoveryVideoIdRef.current = null;
 
-  const handleOriginalPlaybackIssue = useCallback(
-    (issue: VideoPlaybackIssue) => {
-      if (!resolvedVideoId) return;
-      setPlaybackResume({
+    if (!playbackUrl && originalPlaybackRequestAttempt < MAX_AUTOMATIC_ORIGINAL_PLAYBACK_ATTEMPTS) {
+      setOriginalPlaybackLoadError(null);
+      setOriginalPlaybackRequest({
         videoId: resolvedVideoId,
-        currentTime: issue.currentTime,
-        wasPlaying: issue.wasPlaying,
+        attempt: originalPlaybackRequestAttempt + 1,
       });
-      setFailedOriginalVideoId(resolvedVideoId);
-      setOriginalPlaybackIssue({ videoId: resolvedVideoId, type: issue.type });
-      setSourcePreference({ videoId: resolvedVideoId, source: "mux720" });
-      muxRecoveryVideoIdRef.current = null;
+    }
+  };
 
-      if (
-        !playbackUrl &&
-        originalPlaybackRequestAttempt < MAX_AUTOMATIC_ORIGINAL_PLAYBACK_ATTEMPTS
-      ) {
-        setOriginalPlaybackLoadError(null);
-        setOriginalPlaybackRequest({
-          videoId: resolvedVideoId,
-          attempt: originalPlaybackRequestAttempt + 1,
-        });
-      }
-    },
-    [originalPlaybackRequestAttempt, playbackUrl, resolvedVideoId],
-  );
+  const handleMuxPlaybackIssue = (issue: VideoPlaybackIssue) => {
+    if (!resolvedVideoId || !muxPlaybackId || !muxPlaybackSource || isLoadingPlayback) return;
+    setPlaybackResume({
+      videoId: resolvedVideoId,
+      currentTime: issue.currentTime,
+      wasPlaying: issue.wasPlaying,
+    });
+    muxRecoveryVideoIdRef.current = resolvedVideoId;
 
-  const handleMuxPlaybackIssue = useCallback(
-    (issue: VideoPlaybackIssue) => {
-      if (!resolvedVideoId || !muxPlaybackId || !muxPlaybackSource || isLoadingPlayback) return;
-      setPlaybackResume({
-        videoId: resolvedVideoId,
-        currentTime: issue.currentTime,
-        wasPlaying: issue.wasPlaying,
-      });
-      muxRecoveryVideoIdRef.current = resolvedVideoId;
-
-      if (muxPlaybackSource.revision > 0) {
-        setPlaybackLoadError({
-          videoId: resolvedVideoId,
-          playbackId: muxPlaybackId,
-          attempt: muxPlaybackSource.revision,
-          message: "The 720p stream could not be loaded.",
-        });
-        return;
-      }
-
-      setPlaybackLoadError(null);
-      setPlaybackRequest({
+    if (muxPlaybackSource.revision > 0) {
+      setPlaybackLoadError({
         videoId: resolvedVideoId,
         playbackId: muxPlaybackId,
-        attempt: 1,
+        attempt: muxPlaybackSource.revision,
+        message: "The 720p stream could not be loaded.",
       });
-    },
-    [isLoadingPlayback, muxPlaybackId, muxPlaybackSource, resolvedVideoId],
-  );
+      return;
+    }
 
-  const requestFreshOriginalPlayback = useCallback(() => {
-    if (!resolvedVideoId) return;
+    setPlaybackLoadError(null);
+    setPlaybackRequest({
+      videoId: resolvedVideoId,
+      playbackId: muxPlaybackId,
+      attempt: 1,
+    });
+  };
+
+  const handleRetryOriginalPlayback = () => {
+    if (!resolvedVideoId || isLoadingOriginalPlayback) return;
+    setFailedOriginalVideoId(null);
+    setOriginalPlaybackIssue(null);
     setOriginalPlaybackLoadError(null);
     setOriginalPlaybackRequest((request) => ({
       videoId: resolvedVideoId,
       attempt: request?.videoId === resolvedVideoId ? request.attempt + 1 : 1,
     }));
-  }, [resolvedVideoId]);
-
-  const handleSelectQuality = useCallback(
-    (id: string) => {
-      if (!resolvedVideoId || (id !== "mux720" && id !== "original")) return;
-      if (id === "original") {
-        if (isLoadingOriginalPlayback) return;
-        muxRecoveryVideoIdRef.current = null;
-        if (playbackRetryTimeoutRef.current !== null) {
-          window.clearTimeout(playbackRetryTimeoutRef.current);
-          playbackRetryTimeoutRef.current = null;
-        }
-        setPlaybackRequest(null);
-        setLoadingPlaybackVideoId((loadingVideoId) =>
-          loadingVideoId === resolvedVideoId ? null : loadingVideoId,
-        );
-        setPlaybackLoadError(null);
-        setFailedOriginalVideoId((failedVideoId) =>
-          failedVideoId === resolvedVideoId ? null : failedVideoId,
-        );
-        setOriginalPlaybackIssue((issue) => (issue?.videoId === resolvedVideoId ? null : issue));
-        requestFreshOriginalPlayback();
-      } else {
-        setOriginalPlaybackLoadError(null);
-      }
-      setSourcePreference({ videoId: resolvedVideoId, source: id });
-    },
-    [isLoadingOriginalPlayback, requestFreshOriginalPlayback, resolvedVideoId],
-  );
-
-  const handleRetryOriginalPlayback = useCallback(() => {
-    if (!resolvedVideoId || isLoadingOriginalPlayback) return;
-    setFailedOriginalVideoId((failedVideoId) =>
-      failedVideoId === resolvedVideoId ? null : failedVideoId,
-    );
-    setOriginalPlaybackIssue((issue) => (issue?.videoId === resolvedVideoId ? null : issue));
-    requestFreshOriginalPlayback();
     setSourcePreference({ videoId: resolvedVideoId, source: "original" });
-  }, [isLoadingOriginalPlayback, requestFreshOriginalPlayback, resolvedVideoId]);
+  };
 
-  const handleRetryPlaybackSession = useCallback(() => {
+  const handleSelectQuality = (id: string) => {
+    if (!resolvedVideoId || (id !== "mux720" && id !== "original")) return;
+    if (id === "original") {
+      if (isLoadingOriginalPlayback) return;
+      muxRecoveryVideoIdRef.current = null;
+      setPlaybackRequest(null);
+      setLoadingPlaybackVideoId(null);
+      setPlaybackLoadError(null);
+      handleRetryOriginalPlayback();
+    } else {
+      setOriginalPlaybackLoadError(null);
+      setSourcePreference({ videoId: resolvedVideoId, source: id });
+    }
+  };
+
+  const handleRetryPlaybackSession = () => {
     if (!resolvedVideoId || !muxPlaybackId || isLoadingPlayback) return;
     muxRecoveryVideoIdRef.current = resolvedVideoId;
     setPlaybackLoadError(null);
@@ -814,20 +713,14 @@ export default function VideoPage() {
       playbackId: muxPlaybackId,
       attempt: Math.max(activePlaybackErrorAttempt, muxPlaybackSource?.revision ?? 0) + 1,
     });
-  }, [
-    activePlaybackErrorAttempt,
-    isLoadingPlayback,
-    muxPlaybackId,
-    muxPlaybackSource?.revision,
-    resolvedVideoId,
-  ]);
+  };
 
-  const handleMarkerClick = useCallback((comment: { _id: string }) => {
+  const handleMarkerClick = (comment: { _id: string }) => {
     setHighlightedCommentId(comment._id as Id<"comments">);
     setTimeout(() => setHighlightedCommentId(undefined), 3000);
-  }, []);
+  };
 
-  const requestDownload = useCallback(async () => {
+  const requestDownload = async () => {
     if (!video || video.status !== "ready" || !resolvedVideoId) return null;
     try {
       const result = await getDownloadUrl({ videoId: resolvedVideoId });
@@ -836,21 +729,18 @@ export default function VideoPage() {
       console.error("Failed to prepare download:", error);
       return null;
     }
-  }, [getDownloadUrl, video, resolvedVideoId]);
+  };
 
-  const handleTimestampClick = useCallback(
-    (time: number) => {
-      playerRef.current?.seekTo(time);
-      setHighlightedCommentId(undefined);
-    },
-    [playerRef, setHighlightedCommentId],
-  );
+  const handleTimestampClick = (time: number) => {
+    playerRef.current?.seekTo(time);
+    setHighlightedCommentId(undefined);
+  };
 
-  const handleExportComments = useCallback(() => {
+  const handleExportComments = () => {
     if (!video || !commentsThreaded?.length) return;
 
     triggerTextDownload(buildCommentsCsv(commentsThreaded), buildCommentsCsvFilename(video.title));
-  }, [commentsThreaded, video]);
+  };
 
   const handleSaveTitle = async () => {
     const title = titleEdit?.title.trim();
@@ -863,163 +753,134 @@ export default function VideoPage() {
     }
   };
 
-  const handleUpdateWorkflowStatus = useCallback(
-    async (workflowStatus: VideoWorkflowStatus) => {
-      if (!resolvedVideoId) return;
-      try {
-        await updateVideoWorkflowStatus({ videoId: resolvedVideoId, workflowStatus });
-      } catch (error) {
-        console.error("Failed to update review status:", error);
-      }
-    },
-    [resolvedVideoId, updateVideoWorkflowStatus],
-  );
+  const handleUpdateWorkflowStatus = async (workflowStatus: VideoWorkflowStatus) => {
+    if (!resolvedVideoId) return;
+    try {
+      await updateVideoWorkflowStatus({ videoId: resolvedVideoId, workflowStatus });
+    } catch (error) {
+      console.error("Failed to update review status:", error);
+    }
+  };
 
-  const handleVersionSelected = useCallback(
-    (selectedVideoId: Id<"videos">) => {
-      if (!resolvedProjectId || selectedVideoId === resolvedVideoId) return;
-      navigate({
-        to: videoPath(resolvedTeamSlug, resolvedProjectId, selectedVideoId),
+  const handleVersionSelected = (selectedVideoId: Id<"videos">) => {
+    if (!resolvedProjectId || selectedVideoId === resolvedVideoId) return;
+    navigate({
+      to: videoPath(resolvedTeamSlug, resolvedProjectId, selectedVideoId),
+    });
+  };
+
+  const handleNewVersionSelected = (files: File[]) => {
+    const file = files[0];
+    if (!file || !resolvedVideoId || !resolvedProjectId) return;
+    requestVersionUpload(
+      resolvedVideoId,
+      video?.versionStackId ?? resolvedVideoId,
+      resolvedProjectId,
+      file,
+    );
+  };
+
+  const leaveDeletedVersion = async (replacementVideoId: Id<"videos"> | null) => {
+    if (replacementVideoId) {
+      prewarmVideo(convex, {
+        teamSlug: resolvedTeamSlug,
+        projectId: resolvedProjectId,
+        videoId: replacementVideoId,
       });
-    },
-    [navigate, resolvedProjectId, resolvedTeamSlug, resolvedVideoId],
-  );
+    }
+    await navigate({
+      to: replacementVideoId
+        ? videoPath(resolvedTeamSlug, resolvedProjectId, replacementVideoId)
+        : projectPath(resolvedTeamSlug, resolvedProjectId),
+      replace: true,
+    });
+  };
 
-  const handleNewVersionSelected = useCallback(
-    (files: File[]) => {
-      const file = files[0];
-      if (!file || !resolvedVideoId || !resolvedProjectId) return;
-      requestVersionUpload(
-        resolvedVideoId,
-        video?.versionStackId ?? resolvedVideoId,
-        resolvedProjectId,
-        file,
-      );
-    },
-    [requestVersionUpload, resolvedProjectId, resolvedVideoId, video?.versionStackId],
-  );
+  const handleDeleteVersion = async (
+    versionToDelete: VideoVersion,
+    animateSelectorRow = true,
+    beforeDelete?: () => void,
+  ) => {
+    if (deletePendingRef.current || !resolvedVideoId || !resolvedProjectId) return;
+    const isCurrentVersion = versionToDelete._id === resolvedVideoId;
+    const versionChangeCopy = animateSelectorRow
+      ? versionToDelete.isLatestVersion
+        ? " The previous version will become latest."
+        : " Later versions will be renumbered."
+      : "";
+    const destinationCopy = isCurrentVersion
+      ? animateSelectorRow
+        ? " You will be taken to the nearest remaining version."
+        : " You will return to the project."
+      : "";
+    if (
+      !window.confirm(
+        `Delete ${versionToDelete.isLatestVersion ? "latest " : ""}version v${versionToDelete.versionNumber}? Its comments and share links will be deleted.${versionChangeCopy}${destinationCopy} This can't be undone.`,
+      )
+    ) {
+      return;
+    }
 
-  const handleDeleteVersion = useCallback(
-    async (versionToDelete: VideoVersion, animateSelectorRow = true, beforeDelete?: () => void) => {
-      if (deletePendingRef.current || !resolvedVideoId || !resolvedProjectId) return;
-      const isCurrentVersion = versionToDelete._id === resolvedVideoId;
-      const versionChangeCopy = animateSelectorRow
-        ? versionToDelete.isLatestVersion
-          ? " The previous version will become latest."
-          : " Later versions will be renumbered."
-        : "";
-      const destinationCopy = isCurrentVersion
-        ? animateSelectorRow
-          ? " You will be taken to the nearest remaining version."
-          : " You will return to the project."
-        : "";
-      if (
-        !window.confirm(
-          `Delete ${versionToDelete.isLatestVersion ? "latest " : ""}version v${versionToDelete.versionNumber}? Its comments and share links will be deleted.${versionChangeCopy}${destinationCopy} This can't be undone.`,
-        )
-      ) {
-        return;
+    beforeDelete?.();
+    deletePendingRef.current = true;
+    setDeletingVideoId(versionToDelete._id);
+    setDeleteNotice(null);
+
+    try {
+      const requestDelete = () =>
+        deleteVideo({ videoId: versionToDelete._id }).then(
+          (result) => ({ ok: true as const, result }),
+          (error: unknown) => ({ ok: false as const, error }),
+        );
+      const nonCurrentDeleteRequest = isCurrentVersion ? null : requestDelete();
+
+      if (animateSelectorRow) {
+        const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (!reduceMotion) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 180));
+        }
       }
 
-      beforeDelete?.();
-      deletePendingRef.current = true;
-      setDeletingVideoId(versionToDelete._id);
-      setDeleteNotice(null);
+      const preferredReplacementVideoId =
+        isCurrentVersion && animateSelectorRow
+          ? findPreferredReplacementVideoId(versions, versionToDelete._id)
+          : null;
 
-      try {
-        const requestDelete = () =>
-          deleteVideo({ videoId: versionToDelete._id }).then(
-            (result) => ({ ok: true as const, result }),
-            (error: unknown) => ({ ok: false as const, error }),
-          );
-        const nonCurrentDeleteRequest = isCurrentVersion ? null : requestDelete();
+      if (isCurrentVersion) await leaveDeletedVersion(preferredReplacementVideoId);
 
-        if (animateSelectorRow) {
-          const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-          if (!reduceMotion) {
-            await new Promise<void>((resolve) => window.setTimeout(resolve, 180));
-          }
-        }
+      const outcome = await (nonCurrentDeleteRequest ?? requestDelete());
+      if (outcome.ok === false) {
+        throw outcome.error;
+      }
 
-        const preferredReplacementVideoId =
-          isCurrentVersion && animateSelectorRow
-            ? findPreferredReplacementVideoId(versions, versionToDelete._id)
-            : null;
+      const { replacementVideoId } = outcome.result;
+      setDeleteNotice({
+        tone: "success",
+        message: versionToDelete.isLatestVersion
+          ? `Version v${versionToDelete.versionNumber} deleted. The previous version is now latest.`
+          : `Version v${versionToDelete.versionNumber} deleted. Later versions were renumbered.`,
+      });
 
-        if (isCurrentVersion) {
-          if (preferredReplacementVideoId) {
-            prewarmVideo(convex, {
-              teamSlug: resolvedTeamSlug,
-              projectId: resolvedProjectId,
-              videoId: preferredReplacementVideoId,
-            });
-            await navigate({
-              to: videoPath(resolvedTeamSlug, resolvedProjectId, preferredReplacementVideoId),
-              replace: true,
-            });
-          } else {
-            await navigate({
-              to: projectPath(resolvedTeamSlug, resolvedProjectId),
-              replace: true,
-            });
-          }
-        }
-
-        const outcome = await (nonCurrentDeleteRequest ?? requestDelete());
-        if (outcome.ok === false) {
-          throw outcome.error;
-        }
-
-        const result = outcome.result;
-        const successMessage = animateSelectorRow
-          ? versionToDelete.isLatestVersion
-            ? `Version v${versionToDelete.versionNumber} deleted. The previous version is now latest.`
-            : `Version v${versionToDelete.versionNumber} deleted. Later versions were renumbered.`
-          : "Video deleted. Returning to the project.";
+      if (isCurrentVersion && replacementVideoId !== preferredReplacementVideoId) {
+        await leaveDeletedVersion(replacementVideoId);
+      }
+    } catch (error) {
+      console.error("Failed to delete video version:", error);
+      if (isCurrentVersion) {
+        window.alert("Couldn't delete that video version. Please try again.");
+      } else {
         setDeleteNotice({
-          tone: "success",
-          message: successMessage,
+          tone: "error",
+          message: "Couldn't delete that video version. Please try again.",
         });
-
-        if (isCurrentVersion) {
-          if (result.replacementVideoId !== preferredReplacementVideoId) {
-            if (result.replacementVideoId) {
-              prewarmVideo(convex, {
-                teamSlug: resolvedTeamSlug,
-                projectId: resolvedProjectId,
-                videoId: result.replacementVideoId,
-              });
-              await navigate({
-                to: videoPath(resolvedTeamSlug, resolvedProjectId, result.replacementVideoId),
-                replace: true,
-              });
-            } else {
-              await navigate({
-                to: projectPath(resolvedTeamSlug, resolvedProjectId),
-                replace: true,
-              });
-            }
-          }
-        }
-      } catch (error) {
-        console.error("Failed to delete video version:", error);
-        if (isCurrentVersion) {
-          window.alert("Couldn't delete that video version. Please try again.");
-        } else {
-          setDeleteNotice({
-            tone: "error",
-            message: "Couldn't delete that video version. Please try again.",
-          });
-        }
-      } finally {
-        deletePendingRef.current = false;
-        setDeletingVideoId(null);
       }
-    },
-    [convex, deleteVideo, navigate, resolvedProjectId, resolvedTeamSlug, resolvedVideoId, versions],
-  );
+    } finally {
+      deletePendingRef.current = false;
+      setDeletingVideoId(null);
+    }
+  };
 
-  const handleRetryFailedProcessing = useCallback(async () => {
+  const handleRetryFailedProcessing = async () => {
     if (!resolvedVideoId) return;
 
     setIsRetryingFailedProcessing(true);
@@ -1033,13 +894,21 @@ export default function VideoPage() {
     } finally {
       setIsRetryingFailedProcessing(false);
     }
-  }, [resolvedVideoId, retryFailedProcessing]);
+  };
 
   const startEditingTitle = () => {
     if (video) {
       setTitleEdit({ videoId: video._id, title: video.title });
     }
   };
+
+  if (context === null || video === null) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <div className="text-[#888]">Video not found</div>
+      </div>
+    );
+  }
 
   if (context === undefined || video === undefined || shouldCanonicalize) {
     return (
@@ -1049,23 +918,75 @@ export default function VideoPage() {
     );
   }
 
-  if (context === null || video === null || !resolvedProjectId || !resolvedVideoId) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <div className="text-[#888]">Video not found</div>
-      </div>
-    );
-  }
-
   const isEditingTitle = titleEdit !== null && titleEdit.videoId === resolvedVideoId;
   const canEdit = video.role !== "viewer";
   const canDelete = video.role === "owner" || video.role === "admin";
-  const canComment = true;
   const showVersionSelector = (versions?.length ?? 0) > 1;
+
+  // Plain functions, not components: a component defined here would remount open menus.
+  const renderVersionSelector = (compact: boolean) =>
+    showVersionSelector && (
+      <VersionSelector
+        versions={versions}
+        currentVideoId={resolvedVideoId}
+        currentVersionNumber={video.versionNumber}
+        teamSlug={resolvedTeamSlug}
+        onSelect={handleVersionSelected}
+        canDelete={canDelete}
+        deletingVideoId={deletingVideoId}
+        onDelete={(versionToDelete, beforeDelete) =>
+          void handleDeleteVersion(versionToDelete, true, beforeDelete)
+        }
+        compact={compact}
+      />
+    );
+  const workflowStatusControl = (
+    <VideoWorkflowStatusControl
+      status={video.workflowStatus}
+      size="lg"
+      disabled={!canEdit}
+      onChange={(workflowStatus) => {
+        void handleUpdateWorkflowStatus(workflowStatus);
+      }}
+    />
+  );
+  const renderActionsMenu = (compact: boolean) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          variant="outline"
+          size="icon"
+          className={compact ? "h-8 w-8" : undefined}
+          aria-label="More video actions"
+        >
+          <MoreVertical className="h-4 w-4" aria-hidden="true" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem onSelect={() => setShareDialogOpen(true)}>
+          <LinkIcon className="mr-2 h-4 w-4" />
+          Share
+        </DropdownMenuItem>
+        <DropdownMenuItem className="xl:hidden" onSelect={() => setMobileCommentsOpen(true)}>
+          <MessageSquare className="mr-2 h-4 w-4" />
+          Comments{comments && comments.length > 0 ? ` (${comments.length})` : ""}
+        </DropdownMenuItem>
+        {canDelete && !showVersionSelector && (
+          <DropdownMenuItem
+            className="text-[#dc2626] focus:text-[#dc2626]"
+            disabled={deletingVideoId !== null}
+            onSelect={() => void handleDeleteVersion(video, false)}
+          >
+            <Trash2 className="mr-2 h-4 w-4" />
+            {`Delete ${video.isLatestVersion ? "latest" : "current"} version (v${video.versionNumber})`}
+          </DropdownMenuItem>
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
   return (
     <VideoEditorLayout theaterMode={theaterMode}>
-      {/* Header */}
       <DashboardHeader
         paths={[
           {
@@ -1118,9 +1039,7 @@ export default function VideoPage() {
                 )}
                 {video.status !== "ready" && (
                   <Badge variant={video.status === "failed" ? "destructive" : "secondary"}>
-                    {video.status === "uploading" && "Uploading"}
-                    {video.status === "processing" && "Processing"}
-                    {video.status === "failed" && "Failed"}
+                    {versionStatusLabel(video.status)}
                   </Badge>
                 )}
               </div>
@@ -1140,20 +1059,7 @@ export default function VideoPage() {
           <VideoWatchers watchers={watchers} />
         </div>
         <div className="ml-1 hidden flex-shrink-0 items-center gap-3 border-l-2 border-[#1a1a1a]/20 pl-3 lg:flex">
-          {showVersionSelector && (
-            <VersionSelector
-              versions={versions}
-              currentVideoId={resolvedVideoId}
-              currentVersionNumber={video.versionNumber}
-              teamSlug={resolvedTeamSlug}
-              onSelect={handleVersionSelected}
-              canDelete={canDelete}
-              deletingVideoId={deletingVideoId}
-              onDelete={(versionToDelete, beforeDelete) =>
-                void handleDeleteVersion(versionToDelete, true, beforeDelete)
-              }
-            />
-          )}
+          {renderVersionSelector(false)}
           {canEdit && (
             <UploadButton
               multiple={false}
@@ -1165,52 +1071,8 @@ export default function VideoPage() {
               <span className="sr-only 2xl:not-sr-only">New version</span>
             </UploadButton>
           )}
-          <VideoWorkflowStatusControl
-            status={video.workflowStatus}
-            size="lg"
-            disabled={!canEdit}
-            onChange={(workflowStatus) => {
-              void handleUpdateWorkflowStatus(workflowStatus);
-            }}
-          />
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="icon" aria-label="More video actions">
-                <MoreVertical className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setShareDialogOpen(true)}>
-                <LinkIcon className="mr-2 h-4 w-4" />
-                Share
-              </DropdownMenuItem>
-              <DropdownMenuItem className="xl:hidden" onSelect={() => setMobileCommentsOpen(true)}>
-                <MessageSquare className="mr-2 h-4 w-4" />
-                Comments{comments && comments.length > 0 ? ` (${comments.length})` : ""}
-              </DropdownMenuItem>
-              {canDelete && !showVersionSelector && (
-                <DropdownMenuItem
-                  className="text-[#dc2626] focus:text-[#dc2626]"
-                  disabled={deletingVideoId !== null}
-                  onSelect={() =>
-                    void handleDeleteVersion(
-                      {
-                        _id: resolvedVideoId,
-                        projectId: resolvedProjectId,
-                        versionNumber: video.versionNumber,
-                        status: video.status,
-                        isLatestVersion: video.isLatestVersion,
-                      },
-                      false,
-                    )
-                  }
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  {`Delete ${video.isLatestVersion ? "latest" : "current"} version (v${video.versionNumber})`}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {workflowStatusControl}
+          {renderActionsMenu(false)}
           <Button
             variant="outline"
             size="icon"
@@ -1229,29 +1091,8 @@ export default function VideoPage() {
 
         {/* Compact: workflow status + consolidated menu until large screens */}
         <div className="flex items-center gap-2 lg:hidden">
-          {showVersionSelector && (
-            <VersionSelector
-              versions={versions}
-              currentVideoId={resolvedVideoId}
-              currentVersionNumber={video.versionNumber}
-              teamSlug={resolvedTeamSlug}
-              onSelect={handleVersionSelected}
-              canDelete={canDelete}
-              deletingVideoId={deletingVideoId}
-              onDelete={(versionToDelete, beforeDelete) =>
-                void handleDeleteVersion(versionToDelete, true, beforeDelete)
-              }
-              compact
-            />
-          )}
-          <VideoWorkflowStatusControl
-            status={video.workflowStatus}
-            size="lg"
-            disabled={!canEdit}
-            onChange={(workflowStatus) => {
-              void handleUpdateWorkflowStatus(workflowStatus);
-            }}
-          />
+          {renderVersionSelector(true)}
+          {workflowStatusControl}
           {canEdit && (
             <UploadButton
               multiple={false}
@@ -1264,49 +1105,7 @@ export default function VideoPage() {
               <span className="sr-only">Upload new version</span>
             </UploadButton>
           )}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                variant="outline"
-                size="icon"
-                className="h-8 w-8"
-                aria-label="More video actions"
-              >
-                <MoreVertical className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setShareDialogOpen(true)}>
-                <LinkIcon className="mr-2 h-4 w-4" />
-                Share
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setMobileCommentsOpen(true)}>
-                <MessageSquare className="mr-2 h-4 w-4" />
-                Comments{comments && comments.length > 0 ? ` (${comments.length})` : ""}
-              </DropdownMenuItem>
-              {canDelete && !showVersionSelector && (
-                <DropdownMenuItem
-                  className="text-[#dc2626] focus:text-[#dc2626]"
-                  disabled={deletingVideoId !== null}
-                  onSelect={() =>
-                    void handleDeleteVersion(
-                      {
-                        _id: resolvedVideoId,
-                        projectId: resolvedProjectId,
-                        versionNumber: video.versionNumber,
-                        status: video.status,
-                        isLatestVersion: video.isLatestVersion,
-                      },
-                      false,
-                    )
-                  }
-                >
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  {`Delete ${video.isLatestVersion ? "latest" : "current"} version (v${video.versionNumber})`}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {renderActionsMenu(true)}
         </div>
       </DashboardHeader>
 
@@ -1356,9 +1155,7 @@ export default function VideoPage() {
                     ? "Switched to 720p."
                     : isLoadingOriginalPlayback
                       ? "Refreshing Original…"
-                      : activePlaybackLoadError && !isAutomaticPlaybackRetryPending
-                        ? "720p needs another try."
-                        : "Preparing 720p…"}
+                      : "Preparing 720p…"}
                 </span>
               </span>
               {!playbackUrl && !isLoadingOriginalPlayback ? (
@@ -1398,10 +1195,9 @@ export default function VideoPage() {
               initialPlay={activePlaybackResume?.wasPlaying}
               poster={muxPlaybackSource?.posterUrl ?? video.thumbnailUrl}
               comments={comments || []}
-              onTimeUpdate={handleTimeUpdate}
+              onTimeUpdate={setCurrentTime}
               onMarkerClick={handleMarkerClick}
               allowDownload={video.status === "ready"}
-              downloadFilename={`${video.title}.mp4`}
               onRequestDownload={requestDownload}
               controlsBelow
               editorControls
@@ -1436,27 +1232,10 @@ export default function VideoPage() {
             />
           ) : (
             <div className="flex flex-1 items-center justify-center">
-              {isWaitingForMuxAfterOriginalFailure || (video.status === "ready" && !playbackUrl) ? (
+              {originalPlaybackFailed || video.status === "ready" ? (
                 <div className="flex flex-col items-center gap-3 text-white">
-                  {activePlaybackLoadError &&
-                  !isLoadingPlayback &&
-                  !isAutomaticPlaybackRetryPending ? (
-                    <>
-                      <p className="text-sm font-medium text-white/85">{activePlaybackLoadError}</p>
-                      <Button variant="primary" onClick={handleRetryPlaybackSession}>
-                        Retry 720p
-                      </Button>
-                    </>
-                  ) : (
-                    <>
-                      <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white/80" />
-                      <p className="text-sm font-medium text-white/85">
-                        {isLoadingPlayback || isAutomaticPlaybackRetryPending
-                          ? "Loading 720p stream..."
-                          : "Preparing stream..."}
-                      </p>
-                    </>
-                  )}
+                  <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white/80" />
+                  <p className="text-sm font-medium text-white/85">Preparing stream...</p>
                 </div>
               ) : (
                 <div className="text-center">
@@ -1536,24 +1315,20 @@ export default function VideoPage() {
           </div>
           <div className="flex-1 overflow-hidden">
             <CommentList
-              videoId={resolvedVideoId}
               comments={commentsThreaded}
               onTimestampClick={handleTimestampClick}
               highlightedCommentId={highlightedCommentId}
               canResolve={canEdit}
             />
           </div>
-          {canComment && (
-            <div className="flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8]">
-              <CommentInput
-                key={resolvedVideoId}
-                videoId={resolvedVideoId}
-                timestampSeconds={currentTime}
-                showTimestamp
-                variant="seamless"
-              />
-            </div>
-          )}
+          <div className="flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8]">
+            <CommentInput
+              key={resolvedVideoId}
+              videoId={resolvedVideoId}
+              timestampSeconds={currentTime}
+              variant="seamless"
+            />
+          </div>
         </aside>
       </div>
 
@@ -1592,7 +1367,6 @@ export default function VideoPage() {
           </div>
           <div className="flex-1 overflow-hidden">
             <CommentList
-              videoId={resolvedVideoId}
               comments={commentsThreaded}
               onTimestampClick={(time) => {
                 handleTimestampClick(time);
@@ -1602,17 +1376,14 @@ export default function VideoPage() {
               canResolve={canEdit}
             />
           </div>
-          {canComment && (
-            <div className="flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8]">
-              <CommentInput
-                key={resolvedVideoId}
-                videoId={resolvedVideoId}
-                timestampSeconds={currentTime}
-                showTimestamp
-                variant="seamless"
-              />
-            </div>
-          )}
+          <div className="flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8]">
+            <CommentInput
+              key={resolvedVideoId}
+              videoId={resolvedVideoId}
+              timestampSeconds={currentTime}
+              variant="seamless"
+            />
+          </div>
         </div>
       )}
 

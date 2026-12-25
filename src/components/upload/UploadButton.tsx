@@ -1,12 +1,9 @@
-"use client";
-
 import { useRef } from "react";
 import { Button, type ButtonProps } from "@/components/ui/button";
 import { Plus } from "lucide-react";
 
 interface UploadButtonProps {
   onFilesSelected: (files: File[]) => void;
-  disabled?: boolean;
   multiple?: boolean;
   variant?: ButtonProps["variant"];
   size?: ButtonProps["size"];
@@ -16,7 +13,6 @@ interface UploadButtonProps {
 
 export function UploadButton({
   onFilesSelected,
-  disabled,
   multiple = true,
   variant,
   size,
@@ -53,7 +49,6 @@ export function UploadButton({
         size={size}
         className={className}
         onClick={handleClick}
-        disabled={disabled}
       >
         {children || (
           <>

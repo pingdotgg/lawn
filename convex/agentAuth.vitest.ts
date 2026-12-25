@@ -57,6 +57,18 @@ async function seed() {
 type Seeded = Awaited<ReturnType<typeof seed>>;
 type Identity = typeof OWNER;
 
+async function beginCliLogin(t: Seeded["t"], requestedAccess?: "read") {
+  const code = generateSecret();
+  const exchangeHash = await hashSecret(generateSecret());
+  await t.mutation(internal.agentAuth.begin, {
+    approvalHash: await hashSecret(code),
+    exchangeHash,
+    name: "lawn CLI · test",
+    requestedAccess,
+  });
+  return { code, exchangeHash };
+}
+
 // The CLI flow end to end: start a login, approve it in the browser, poll.
 async function connect(
   t: Seeded["t"],
@@ -64,15 +76,7 @@ async function connect(
   access: "full" | "read",
   requestedAccess?: "read",
 ) {
-  const code = generateSecret();
-  const deviceCode = generateSecret();
-  const exchangeHash = await hashSecret(deviceCode);
-  await t.mutation(internal.agentAuth.begin, {
-    approvalHash: await hashSecret(code),
-    exchangeHash,
-    name: "lawn CLI · test",
-    requestedAccess,
-  });
+  const { code, exchangeHash } = await beginCliLogin(t, requestedAccess);
   await t.withIdentity(identity).mutation(api.agentAuth.answerApproval, {
     code,
     decision: { allow: true, access },
@@ -112,13 +116,7 @@ test("a CLI login mints exactly one connection, storing only hashes", async () =
 
 test("approval needs a signed-in person, and a denial mints nothing", async () => {
   const { t } = await seed();
-  const code = generateSecret();
-  const exchangeHash = await hashSecret(generateSecret());
-  await t.mutation(internal.agentAuth.begin, {
-    approvalHash: await hashSecret(code),
-    exchangeHash,
-    name: "lawn CLI · test",
-  });
+  const { code, exchangeHash } = await beginCliLogin(t);
 
   await expect(
     t.mutation(api.agentAuth.answerApproval, {
@@ -282,6 +280,13 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+const freshTokens = async () => ({
+  accessHash: await hashSecret(generateSecret()),
+  refreshHash: await hashSecret(generateSecret()),
+  accessExpiresAt: Date.now() + 3_600_000,
+});
+type Tokens = Awaited<ReturnType<typeof freshTokens>>;
+
 // The OAuth flow the hosted MCP server uses, at the storage layer.
 async function connectOAuth(t: Seeded["t"], access: "full" | "read" = "full") {
   // Convex provides this in a real deployment. It is the issuer agents see.
@@ -305,46 +310,38 @@ async function connectOAuth(t: Seeded["t"], access: "full" | "read" = "full") {
   });
   if (!answer?.redirect) throw new Error("Expected an OAuth redirect.");
   const callback = new URL(answer.redirect);
-  return { clientId, redirectUri, challenge, callback };
+  const exchangeHash = await hashSecret(callback.searchParams.get("code") ?? "");
+  // Trades the code for tokens; `overrides` changes what the client sends.
+  const redeem = async (
+    tokens: Tokens,
+    overrides: { redirectUri?: string; challenge?: string } = {},
+  ) => {
+    const { accessHash, ...refresh } = tokens;
+    return await t.mutation(internal.agentAuth.exchange, {
+      exchangeHash,
+      accessHash,
+      oauth: { clientId, redirectUri, challenge, ...refresh, ...overrides },
+    });
+  };
+  return { clientId, redirectUri, callback, redeem };
 }
 
 test("an OAuth approval returns a single-use code bound to the client and PKCE challenge", async () => {
   const { t } = await seed();
-  const { clientId, redirectUri, challenge, callback } = await connectOAuth(t);
+  const { redirectUri, callback, redeem } = await connectOAuth(t);
 
   expect(callback.origin + callback.pathname).toBe(redirectUri);
   expect(callback.searchParams.get("state")).toBe("state-1");
   expect(callback.searchParams.get("iss")).toBe("https://lawn-test.convex.site");
-  const authorizationCode = callback.searchParams.get("code") ?? "";
-  const exchangeHash = await hashSecret(authorizationCode);
-  // Fresh token hashes for one exchange attempt with the given PKCE challenge.
-  const attempt = async (pkceChallenge: string) => ({
-    exchangeHash,
-    accessHash: await hashSecret(generateSecret()),
-    oauth: {
-      clientId,
-      redirectUri,
-      challenge: pkceChallenge,
-      refreshHash: await hashSecret(generateSecret()),
-      accessExpiresAt: Date.now() + 3_600_000,
-    },
-  });
 
   // The wrong PKCE challenge is refused, and does not burn the code.
-  expect(await t.mutation(internal.agentAuth.exchange, await attempt("wrong"))).toEqual({
-    status: "expired",
-  });
+  expect(await redeem(await freshTokens(), { challenge: "wrong" })).toEqual({ status: "expired" });
 
-  const granted = await attempt(challenge);
-  expect(await t.mutation(internal.agentAuth.exchange, granted)).toEqual({
-    status: "approved",
-    access: "full",
-  });
+  const granted = await freshTokens();
+  expect(await redeem(granted)).toEqual({ status: "approved", access: "full" });
 
   // A code works once.
-  expect(await t.mutation(internal.agentAuth.exchange, await attempt(challenge))).toEqual({
-    status: "expired",
-  });
+  expect(await redeem(await freshTokens())).toEqual({ status: "expired" });
 
   expect(
     await t.mutation(internal.agentAuth.authenticate, { accessHash: granted.accessHash }),
@@ -353,27 +350,11 @@ test("an OAuth approval returns a single-use code bound to the client and PKCE c
 
 test("refresh tokens rotate, and reusing a spent one retires the connection", async () => {
   const { t } = await seed();
-  const { clientId, redirectUri, challenge, callback } = await connectOAuth(t);
-  const hashes = async () => ({
-    accessHash: await hashSecret(generateSecret()),
-    refreshHash: await hashSecret(generateSecret()),
-    accessExpiresAt: Date.now() + 3_600_000,
-  });
+  const { clientId, redeem } = await connectOAuth(t);
+  const first = await freshTokens();
+  await redeem(first);
 
-  const first = await hashes();
-  await t.mutation(internal.agentAuth.exchange, {
-    exchangeHash: await hashSecret(callback.searchParams.get("code") ?? ""),
-    accessHash: first.accessHash,
-    oauth: {
-      clientId,
-      redirectUri,
-      challenge,
-      refreshHash: first.refreshHash,
-      accessExpiresAt: first.accessExpiresAt,
-    },
-  });
-
-  const second = await hashes();
+  const second = await freshTokens();
   expect(
     await t.mutation(internal.agentAuth.refresh, {
       clientId,
@@ -395,7 +376,7 @@ test("refresh tokens rotate, and reusing a spent one retires the connection", as
     await t.mutation(internal.agentAuth.refresh, {
       clientId,
       previous: first.refreshHash,
-      ...(await hashes()),
+      ...(await freshTokens()),
     }),
   ).toEqual({ status: "invalid_grant" });
   expect(
@@ -406,18 +387,9 @@ test("refresh tokens rotate, and reusing a spent one retires the connection", as
 
 test("a token request without redirect_uri still redeems the code, as OAuth 2.1 allows", async () => {
   const { t } = await seed();
-  const { clientId, challenge, callback } = await connectOAuth(t);
+  const { redeem } = await connectOAuth(t);
 
-  const result = await t.mutation(internal.agentAuth.exchange, {
-    exchangeHash: await hashSecret(callback.searchParams.get("code") ?? ""),
-    accessHash: await hashSecret(generateSecret()),
-    oauth: {
-      clientId,
-      challenge,
-      refreshHash: await hashSecret(generateSecret()),
-      accessExpiresAt: Date.now() + 3_600_000,
-    },
-  });
+  const result = await redeem(await freshTokens(), { redirectUri: undefined });
   expect(result).toEqual({ status: "approved", access: "full" });
 });
 
@@ -456,28 +428,9 @@ test("a person never holds more connections than the Account page can show", asy
 
 test("a refresh cannot widen a read-only grant, and never outlives its connection", async () => {
   const { t } = await seed();
-  const { clientId, redirectUri, challenge, callback } = await connectOAuth(t, "read");
-  const first = {
-    accessHash: await hashSecret(generateSecret()),
-    refreshHash: await hashSecret(generateSecret()),
-    accessExpiresAt: Date.now() + 3_600_000,
-  };
-  await t.mutation(internal.agentAuth.exchange, {
-    exchangeHash: await hashSecret(callback.searchParams.get("code") ?? ""),
-    accessHash: first.accessHash,
-    oauth: {
-      clientId,
-      redirectUri,
-      challenge,
-      refreshHash: first.refreshHash,
-      accessExpiresAt: first.accessExpiresAt,
-    },
-  });
-  const next = async () => ({
-    accessHash: await hashSecret(generateSecret()),
-    refreshHash: await hashSecret(generateSecret()),
-    accessExpiresAt: Date.now() + 3_600_000,
-  });
+  const { clientId, redeem } = await connectOAuth(t, "read");
+  const first = await freshTokens();
+  await redeem(first);
 
   // Asking for write is refused, and the refresh token is not spent by it.
   expect(
@@ -485,7 +438,7 @@ test("a refresh cannot widen a read-only grant, and never outlives its connectio
       clientId,
       previous: first.refreshHash,
       wantsWrite: true,
-      ...(await next()),
+      ...(await freshTokens()),
     }),
   ).toEqual({ status: "invalid_scope" });
 
@@ -499,7 +452,7 @@ test("a refresh cannot widen a read-only grant, and never outlives its connectio
     await t.mutation(internal.agentAuth.refresh, {
       clientId,
       previous: first.refreshHash,
-      ...(await next()),
+      ...(await freshTokens()),
     }),
   ).toEqual({ status: "rotated", access: "read", accessExpiresAt: connectionExpiresAt });
 });
@@ -522,13 +475,7 @@ test("revoking a person cuts off every connection and approval they hold", async
   });
 
   // An approval the owner granted that has not been redeemed yet.
-  const code = generateSecret();
-  const exchangeHash = await hashSecret(generateSecret());
-  await t.mutation(internal.agentAuth.begin, {
-    approvalHash: await hashSecret(code),
-    exchangeHash,
-    name: "lawn CLI · pending",
-  });
+  const { code, exchangeHash } = await beginCliLogin(t);
   await t.withIdentity(OWNER).mutation(api.agentAuth.answerApproval, {
     code,
     decision: { allow: true, access: "full" },

@@ -5,7 +5,7 @@ import { internalMutation, mutation, query } from "./functions";
 import { internal } from "./_generated/api";
 import { requireProjectAccess, requireVideoAccess, type Actor } from "./auth";
 import { Doc, Id } from "./_generated/dataModel";
-import { generateUniqueToken } from "./security";
+import { generateOpaqueToken } from "./security";
 import { resolveActiveShareGrant } from "./shareAccess";
 import {
   assertTeamCanStoreBytes,
@@ -56,10 +56,6 @@ function isStackInvariantError(error: unknown): boolean {
 type WorkflowStatus = "review" | "rework" | "done";
 type StackReadCtx = Pick<QueryCtx, "db">;
 
-function normalizeWorkflowStatus(status: WorkflowStatus | undefined): WorkflowStatus {
-  return status ?? "review";
-}
-
 function normalizeVersionNumber(video: Doc<"videos">) {
   return video.versionNumber ?? 1;
 }
@@ -87,9 +83,6 @@ async function getOrderedStackVersions(ctx: StackReadCtx, video: Doc<"videos">) 
     throw new Error(VIDEO_STACK_LIMIT_ERROR);
   }
 
-  if (!versions.some((stackVersion) => stackVersion._id === video._id)) {
-    throw new Error(VIDEO_STACK_CHAIN_ERROR);
-  }
   if (!versions.every((stackVersion) => stackVersion.projectId === video.projectId)) {
     throw new Error(VIDEO_STACK_PROJECT_ERROR);
   }
@@ -99,53 +92,22 @@ async function getOrderedStackVersions(ctx: StackReadCtx, video: Doc<"videos">) 
     throw new Error(VIDEO_STACK_HEAD_ERROR);
   }
 
-  const byId = new Map(versions.map((stackVersion) => [stackVersion._id, stackVersion]));
-  const predecessorCounts = new Map(versions.map((stackVersion) => [stackVersion._id, 0]));
-
-  for (const stackVersion of versions) {
-    if (!stackVersion.supersededByVideoId) continue;
-    if (!byId.has(stackVersion.supersededByVideoId)) {
-      throw new Error(VIDEO_STACK_CHAIN_ERROR);
-    }
-    const predecessorCount = predecessorCounts.get(stackVersion.supersededByVideoId);
-    if (predecessorCount === undefined || predecessorCount > 0) {
-      throw new Error(VIDEO_STACK_CHAIN_ERROR);
-    }
-    predecessorCounts.set(stackVersion.supersededByVideoId, predecessorCount + 1);
-  }
-
-  const roots = versions.filter((stackVersion) => predecessorCounts.get(stackVersion._id) === 0);
-  if (roots.length !== 1) {
-    throw new Error(VIDEO_STACK_CHAIN_ERROR);
-  }
-
+  // Walk back from the latest version. A broken link, a fork or a cycle leaves
+  // some version unreached, so the chain comes out shorter than the stack.
+  const predecessorOf = new Map(versions.map((version) => [version.supersededByVideoId, version]));
   const oldestToNewest: Doc<"videos">[] = [];
-  const visited = new Set<Id<"videos">>();
-  let current: Doc<"videos"> | undefined = roots[0];
+  let current: Doc<"videos"> | undefined = heads[0];
   while (current) {
-    if (visited.has(current._id)) {
-      throw new Error(VIDEO_STACK_CHAIN_ERROR);
-    }
-    visited.add(current._id);
-    oldestToNewest.push(current);
-    current = current.supersededByVideoId ? byId.get(current.supersededByVideoId) : undefined;
+    oldestToNewest.unshift(current);
+    current = predecessorOf.get(current._id);
   }
-
-  if (oldestToNewest.length !== versions.length || oldestToNewest.at(-1)?._id !== heads[0]._id) {
+  if (oldestToNewest.length !== versions.length) {
     throw new Error(VIDEO_STACK_CHAIN_ERROR);
   }
 
   return {
     oldestToNewest,
     latest: heads[0],
-  };
-}
-
-async function getStackVersions(ctx: StackReadCtx, video: Doc<"videos">) {
-  const { oldestToNewest, latest } = await getOrderedStackVersions(ctx, video);
-  return {
-    versions: [...oldestToNewest].reverse(),
-    latest,
   };
 }
 
@@ -166,6 +128,12 @@ async function rewireStackBeforeDelete(ctx: MutationCtx, video: Doc<"videos">) {
     });
   }
 }
+
+const CLEARED_MULTIPART_UPLOAD = {
+  s3MultipartUploadId: undefined,
+  s3MultipartPartSizeBytes: undefined,
+  s3MultipartPartCount: undefined,
+};
 
 // Storage and Mux calls are slow, and the video can move on meanwhile. An action therefore reports
 // back with the upload (`s3Key`) or the processing attempt (from `claimProcessing`) it worked on.
@@ -198,12 +166,9 @@ function stillOwnsVideo(
 // Fails the video but keeps its file, so processing can be retried.
 async function keepUploadedFile(ctx: MutationCtx, video: Doc<"videos">, uploadError?: string) {
   await ctx.db.patch(video._id, {
-    muxAssetStatus: "errored",
     uploadError,
     status: "failed",
-    s3MultipartUploadId: undefined,
-    s3MultipartPartSizeBytes: undefined,
-    s3MultipartPartCount: undefined,
+    ...CLEARED_MULTIPART_UPLOAD,
     uploadUpdatedAt: Date.now(),
   });
 }
@@ -212,101 +177,19 @@ async function keepUploadedFile(ctx: MutationCtx, video: Doc<"videos">, uploadEr
 async function failOrRollbackUpload(ctx: MutationCtx, video: Doc<"videos">, uploadError: string) {
   if (video.versionStackId && video.versionNumber !== undefined) {
     await deleteVersionAndRenumberStack(ctx, video);
-    const result = await deleteVideoDependentsBatch(
-      ctx,
-      video._id,
-      VIDEO_DEPENDENT_DELETE_BATCH_DOCS,
-    );
-    if (!result.done) {
-      await ctx.scheduler.runAfter(0, internal.videos.continueVideoDelete, {
-        videoId: video._id,
-      });
-    }
-    return true;
+    await deleteDependentsOrContinueLater(ctx, video._id);
+    return;
   }
 
   await ctx.db.patch(video._id, {
-    muxAssetStatus: "errored",
     uploadError,
     status: "failed",
     s3Key: undefined,
-    s3MultipartUploadId: undefined,
-    s3MultipartPartSizeBytes: undefined,
-    s3MultipartPartCount: undefined,
+    ...CLEARED_MULTIPART_UPLOAD,
     fileSize: undefined,
     contentType: undefined,
     uploadUpdatedAt: Date.now(),
   });
-  return false;
-}
-
-async function generatePublicId(ctx: MutationCtx) {
-  return await generateUniqueToken(
-    32,
-    async (candidate) =>
-      (await ctx.db
-        .query("videos")
-        .withIndex("by_public_id", (q) => q.eq("publicId", candidate))
-        .unique()) !== null,
-    5,
-  );
-}
-
-export async function deleteShareAccessGrantsForLink(
-  ctx: MutationCtx,
-  linkId: Id<"shareLinks">,
-): Promise<number> {
-  const grants = await ctx.db
-    .query("shareAccessGrants")
-    .withIndex("by_share_link", (q) => q.eq("shareLinkId", linkId))
-    .collect();
-
-  for (const grant of grants) {
-    await ctx.db.delete(grant._id);
-  }
-
-  return grants.length;
-}
-
-/**
- * Deletes a video and everything that depends on it (comments, share links and
- * their access grants). Returns the number of documents deleted so callers that
- * delete many videos in one transaction (e.g. the folder subtree cascade) can
- * budget against Convex's per-transaction limits.
- */
-export async function deleteVideoAndDependents(
-  ctx: MutationCtx,
-  videoId: Id<"videos">,
-): Promise<number> {
-  const video = await ctx.db.get(videoId);
-  if (!video) return 0;
-
-  let deleted = 0;
-
-  const comments = await ctx.db
-    .query("comments")
-    .withIndex("by_video", (q) => q.eq("videoId", videoId))
-    .collect();
-  for (const comment of comments) {
-    await ctx.db.delete(comment._id);
-    deleted++;
-  }
-
-  const shareLinks = await ctx.db
-    .query("shareLinks")
-    .withIndex("by_video", (q) => q.eq("videoId", videoId))
-    .collect();
-  for (const link of shareLinks) {
-    deleted += await deleteShareAccessGrantsForLink(ctx, link._id);
-    await ctx.db.delete(link._id);
-    deleted++;
-  }
-
-  await rewireStackBeforeDelete(ctx, video);
-  await ctx.db.delete(videoId);
-  deleted++;
-
-  return deleted;
 }
 
 /**
@@ -321,49 +204,12 @@ export async function deleteVideoAndDependentsBatch(
   const video = await ctx.db.get(videoId);
   if (!video) return { deleted: 0, done: true };
 
-  let remaining = maxDocuments;
-  let deleted = 0;
-
-  const comments = await ctx.db
-    .query("comments")
-    .withIndex("by_video", (q) => q.eq("videoId", videoId))
-    .take(remaining);
-  for (const comment of comments) {
-    await ctx.db.delete(comment._id);
-  }
-  deleted += comments.length;
-  remaining -= comments.length;
-  if (remaining === 0) return { deleted, done: false };
-
-  while (remaining > 0) {
-    const link = await ctx.db
-      .query("shareLinks")
-      .withIndex("by_video", (q) => q.eq("videoId", videoId))
-      .first();
-    if (!link) break;
-
-    const grantLimit = remaining;
-    const grants = await ctx.db
-      .query("shareAccessGrants")
-      .withIndex("by_share_link", (q) => q.eq("shareLinkId", link._id))
-      .take(grantLimit);
-    for (const grant of grants) {
-      await ctx.db.delete(grant._id);
-    }
-    deleted += grants.length;
-    remaining -= grants.length;
-    if (remaining === 0) return { deleted, done: false };
-
-    await ctx.db.delete(link._id);
-    deleted++;
-    remaining--;
-  }
-
-  if (remaining === 0) return { deleted, done: false };
+  const dependents = await deleteVideoDependentsBatch(ctx, videoId, maxDocuments);
+  if (!dependents.done) return dependents;
 
   await rewireStackBeforeDelete(ctx, video);
   await ctx.db.delete(videoId);
-  return { deleted: deleted + 1, done: true };
+  return { deleted: dependents.deleted + 1, done: true };
 }
 
 async function deleteVideoDependentsBatch(
@@ -385,15 +231,11 @@ async function deleteVideoDependentsBatch(
   remaining -= comments.length;
   if (remaining === 0) return { deleted, done: false };
 
-  while (remaining > 0) {
-    const link = await ctx.db
-      .query("shareLinks")
-      .withIndex("by_video", (q) => q.eq("videoId", videoId))
-      .first();
-    if (!link) {
-      return { deleted, done: true };
-    }
-
+  const links = await ctx.db
+    .query("shareLinks")
+    .withIndex("by_video", (q) => q.eq("videoId", videoId))
+    .take(remaining);
+  for (const link of links) {
     const grants = await ctx.db
       .query("shareAccessGrants")
       .withIndex("by_share_link", (q) => q.eq("shareLinkId", link._id))
@@ -410,41 +252,46 @@ async function deleteVideoDependentsBatch(
     remaining--;
   }
 
-  return { deleted, done: false };
+  // With budget left, `take` had room for more links and found none.
+  return { deleted, done: remaining > 0 };
+}
+
+/** For a video whose row is already deleted. */
+async function deleteDependentsOrContinueLater(ctx: MutationCtx, videoId: Id<"videos">) {
+  const { done } = await deleteVideoDependentsBatch(
+    ctx,
+    videoId,
+    VIDEO_DEPENDENT_DELETE_BATCH_DOCS,
+  );
+  if (!done) {
+    await ctx.scheduler.runAfter(0, internal.videos.continueVideoDelete, { videoId });
+  }
 }
 
 async function deleteVersionAndRenumberStack(ctx: MutationCtx, video: Doc<"videos">) {
   const { oldestToNewest } = await getOrderedStackVersions(ctx, video);
   const targetIndex = oldestToNewest.findIndex((stackVersion) => stackVersion._id === video._id);
-  if (targetIndex === -1) {
-    throw new Error(VIDEO_STACK_CHAIN_ERROR);
-  }
-
   const replacementVideoId =
     oldestToNewest[targetIndex + 1]?._id ?? oldestToNewest[targetIndex - 1]?._id ?? null;
   const survivors = oldestToNewest.filter((stackVersion) => stackVersion._id !== video._id);
 
-  if (video.versionStackId) {
-    await Promise.all(
-      survivors.map((survivor, index) =>
-        ctx.db.patch(survivor._id, {
-          versionStackId: video.versionStackId,
-          versionNumber: index + 1,
-          supersededByVideoId: survivors[index + 1]?._id,
-        }),
-      ),
-    );
-  }
+  await Promise.all(
+    survivors.map((survivor, index) =>
+      ctx.db.patch(survivor._id, {
+        versionNumber: index + 1,
+        supersededByVideoId: survivors[index + 1]?._id,
+      }),
+    ),
+  );
 
   await ctx.db.delete(video._id);
   return replacementVideoId;
 }
 
-async function insertVersionRecord(
+export async function createVersionRecord(
   ctx: MutationCtx,
   args: {
-    latest: Doc<"videos">;
-    stackSize: number;
+    sourceVideoId: Id<"videos">;
     uploadedByClerkId: string;
     uploaderName: string;
     publicId: string;
@@ -452,11 +299,16 @@ async function insertVersionRecord(
     contentType?: string;
   },
 ) {
-  if (args.stackSize >= MAX_VIDEO_STACK_SIZE) {
+  const sourceVideo = await ctx.db.get(args.sourceVideoId);
+  if (!sourceVideo) {
+    throw new Error("Video not found");
+  }
+
+  const { oldestToNewest, latest } = await getOrderedStackVersions(ctx, sourceVideo);
+  if (oldestToNewest.length >= MAX_VIDEO_STACK_SIZE) {
     throw new Error(VIDEO_STACK_LIMIT_ERROR);
   }
 
-  const latest = args.latest;
   const versionStackId = latest.versionStackId ?? latest._id;
   const versionNumber = normalizeVersionNumber(latest) + 1;
 
@@ -474,7 +326,6 @@ async function insertVersionRecord(
     fileSize: args.fileSize,
     contentType: args.contentType,
     status: "uploading",
-    muxAssetStatus: "preparing",
     workflowStatus: "review",
     uploadUpdatedAt: Date.now(),
     versionStackId,
@@ -494,34 +345,6 @@ async function insertVersionRecord(
   };
 }
 
-export async function createVersionRecord(
-  ctx: MutationCtx,
-  args: {
-    sourceVideoId: Id<"videos">;
-    uploadedByClerkId: string;
-    uploaderName: string;
-    publicId: string;
-    fileSize?: number;
-    contentType?: string;
-  },
-) {
-  const sourceVideo = await ctx.db.get(args.sourceVideoId);
-  if (!sourceVideo) {
-    throw new Error("Video not found");
-  }
-
-  const { versions, latest } = await getStackVersions(ctx, sourceVideo);
-  return await insertVersionRecord(ctx, {
-    latest,
-    stackSize: versions.length,
-    uploadedByClerkId: args.uploadedByClerkId,
-    uploaderName: args.uploaderName,
-    publicId: args.publicId,
-    fileSize: args.fileSize,
-    contentType: args.contentType,
-  });
-}
-
 export const create = mutation({
   args: {
     projectId: v.id("projects"),
@@ -534,7 +357,6 @@ export const create = mutation({
     const { actor, project } = await requireProjectAccess(ctx, ctx.actor, args.projectId, "member");
     assertVideoFileSizeAllowed(args.fileSize ?? 0);
     await assertTeamCanStoreBytes(ctx, project.teamId, args.fileSize ?? 0);
-    const publicId = await generatePublicId(ctx);
 
     const videoId = await ctx.db.insert("videos", {
       projectId: args.projectId,
@@ -545,10 +367,9 @@ export const create = mutation({
       fileSize: args.fileSize,
       contentType: args.contentType,
       status: "uploading",
-      muxAssetStatus: "preparing",
       workflowStatus: "review",
       visibility: "public",
-      publicId,
+      publicId: generateOpaqueToken(32),
       uploadUpdatedAt: Date.now(),
     });
 
@@ -563,12 +384,12 @@ export const createVersion = mutation({
     contentType: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    const {
-      actor,
-      video: sourceVideo,
-      project,
-    } = await requireVideoAccess(ctx, ctx.actor, args.sourceVideoId, "member");
-    const { versions, latest } = await getStackVersions(ctx, sourceVideo);
+    const { actor, project } = await requireVideoAccess(
+      ctx,
+      ctx.actor,
+      args.sourceVideoId,
+      "member",
+    );
 
     // requireVideoAccess already verified team membership on the source video's
     // project; the new version inherits the same project, so no second access
@@ -576,12 +397,11 @@ export const createVersion = mutation({
     assertVideoFileSizeAllowed(args.fileSize ?? 0);
     await assertTeamCanStoreBytes(ctx, project.teamId, args.fileSize ?? 0);
 
-    return await insertVersionRecord(ctx, {
-      latest,
-      stackSize: versions.length,
+    return await createVersionRecord(ctx, {
+      sourceVideoId: args.sourceVideoId,
       uploadedByClerkId: actor.userId,
       uploaderName: actor.name,
-      publicId: await generatePublicId(ctx),
+      publicId: generateOpaqueToken(32),
       fileSize: args.fileSize,
       contentType: args.contentType,
     });
@@ -625,8 +445,6 @@ export const list = query({
 
         return {
           ...video,
-          uploaderName: video.uploaderName ?? "Unknown",
-          workflowStatus: normalizeWorkflowStatus(video.workflowStatus),
           versionNumber: normalizeVersionNumber(video),
           commentCount: commentPage.length === 201 ? 200 : commentPage.length,
           commentCountIsCapped: commentPage.length === 201,
@@ -644,8 +462,6 @@ export const get = query({
     const { video, membership } = await requireVideoAccess(ctx, ctx.actor, args.videoId);
     return {
       ...video,
-      uploaderName: video.uploaderName ?? "Unknown",
-      workflowStatus: normalizeWorkflowStatus(video.workflowStatus),
       versionNumber: normalizeVersionNumber(video),
       isLatestVersion: video.supersededByVideoId === undefined,
       role: membership.role,
@@ -658,9 +474,9 @@ export const listVersions = query({
   handler: async (ctx, args) => {
     const { video } = await requireVideoAccess(ctx, ctx.actor, args.videoId);
 
-    const { versions } = await getStackVersions(ctx, video);
+    const { oldestToNewest } = await getOrderedStackVersions(ctx, video);
 
-    return versions.map((version) => ({
+    return oldestToNewest.reverse().map((version) => ({
       _id: version._id,
       projectId: version.projectId,
       title: version.title,
@@ -694,20 +510,8 @@ async function readStackVersions(ctx: StackReadCtx, video: Doc<"videos">) {
     return oldestToNewest;
   } catch (error) {
     // Fall back to the row alone if the stack is malformed, so a public viewer
-    // never hits an invariant error on a hot path. Real failures still propagate.
-    if (!isStackInvariantError(error)) throw error;
-    return [video];
-  }
-}
-
-// Mutation-side counterpart of readStackVersions. Lets an owner still update the
-// row they're acting on when the stack is malformed, instead of being locked out
-// of changing visibility/browsing by an invariant error.
-async function readStackVersionsForUpdate(ctx: StackReadCtx, video: Doc<"videos">) {
-  try {
-    const { versions } = await getStackVersions(ctx, video);
-    return versions;
-  } catch (error) {
+    // never hits an invariant error on a hot path and an owner can still change
+    // visibility or browsing. Real failures still propagate.
     if (!isStackInvariantError(error)) throw error;
     return [video];
   }
@@ -818,8 +622,6 @@ export const getByPublicId = query({
         thumbnailUrl: video.thumbnailUrl,
         muxAssetId: video.muxAssetId,
         muxPlaybackId: video.muxPlaybackId,
-        contentType: video.contentType,
-        s3Key: video.s3Key,
       },
     };
   },
@@ -888,7 +690,7 @@ export const getPublicIdByVideoId = query({
     }
 
     const video = await ctx.db.get(normalizedVideoId);
-    if (!video || video.visibility !== "public" || !video.publicId) {
+    if (!video || video.visibility !== "public") {
       return null;
     }
 
@@ -918,10 +720,7 @@ export const getByShareGrant = query({
         thumbnailUrl: video.thumbnailUrl,
         muxAssetId: video.muxAssetId,
         muxPlaybackId: video.muxPlaybackId,
-        contentType: video.contentType,
-        s3Key: video.s3Key,
       },
-      grantExpiresAt: resolved.grant.expiresAt,
     };
   },
 });
@@ -941,9 +740,7 @@ export const getByShareGrantForDownload = query({
 
     return {
       allowDownload: resolved.shareLink.allowDownload,
-      grantExpiresAt: resolved.grant.expiresAt,
       video: {
-        _id: video._id,
         title: video.title,
         contentType: video.contentType,
         s3Key: video.s3Key,
@@ -1004,12 +801,8 @@ async function moveVideoStack(
   // Validate access to the SOURCE: `requireVideoAccess` loads the video and its
   // current (source) project, and requires `member` on the source folder's team.
   const { project: sourceProject, video } = await requireVideoAccess(ctx, actor, videoId, "member");
-  const { versions } = await getStackVersions(ctx, video);
-  const versionIds = versions.map((version) => version._id);
-
-  if (!versions.every((version) => version.projectId === sourceProject._id)) {
-    throw new Error("All versions of a video must belong to the same project");
-  }
+  const { oldestToNewest } = await getOrderedStackVersions(ctx, video);
+  const versionIds = oldestToNewest.map((version) => version._id);
 
   if (sourceProject._id === projectId) {
     return versionIds; // no-op: dropped back into the same folder
@@ -1028,8 +821,8 @@ async function moveVideoStack(
 
 async function loadStackForDelete(ctx: MutationCtx, actor: Actor | null, videoId: Id<"videos">) {
   const { video } = await requireVideoAccess(ctx, actor, videoId, "admin");
-  const { versions } = await getStackVersions(ctx, video);
-  return versions.map((version) => version._id);
+  const { oldestToNewest } = await getOrderedStackVersions(ctx, video);
+  return oldestToNewest.map((version) => version._id);
 }
 
 async function deleteStackVersions(ctx: MutationCtx, versionIds: Id<"videos">[]) {
@@ -1081,7 +874,7 @@ export const setVisibility = mutation({
     // Visibility is a property of the whole video, not a single cut. Apply it to
     // every version in the stack so the public/private state can't drift between
     // versions (each version carries its own `visibility` row).
-    const versions = await readStackVersionsForUpdate(ctx, video);
+    const versions = await readStackVersions(ctx, video);
     await Promise.all(
       versions.map((version) =>
         version.visibility !== args.visibility
@@ -1102,7 +895,7 @@ export const setPublicVersionBrowsing = mutation({
 
     // Like visibility, version browsing is a property of the whole video. Keep it
     // consistent across every version in the stack.
-    const versions = await readStackVersionsForUpdate(ctx, video);
+    const versions = await readStackVersions(ctx, video);
     await Promise.all(
       versions.map((version) =>
         publicVersionBrowsingEnabled(version) !== args.enabled
@@ -1142,16 +935,7 @@ export const remove = mutation({
   handler: async (ctx, args) => {
     const { video } = await requireVideoAccess(ctx, ctx.actor, args.videoId, "admin");
     const replacementVideoId = await deleteVersionAndRenumberStack(ctx, video);
-    const result = await deleteVideoDependentsBatch(
-      ctx,
-      args.videoId,
-      VIDEO_DEPENDENT_DELETE_BATCH_DOCS,
-    );
-    if (!result.done) {
-      await ctx.scheduler.runAfter(0, internal.videos.continueVideoDelete, {
-        videoId: args.videoId,
-      });
-    }
+    await deleteDependentsOrContinueLater(ctx, args.videoId);
     return { replacementVideoId };
   },
 });
@@ -1188,27 +972,7 @@ export const removeStacks = mutation({
 export const continueVideoDelete = internalMutation({
   args: { videoId: v.id("videos") },
   handler: async (ctx, args) => {
-    const existingVideo = await ctx.db.get(args.videoId);
-    if (existingVideo) {
-      const legacyResult = await deleteVideoAndDependentsBatch(
-        ctx,
-        args.videoId,
-        VIDEO_DEPENDENT_DELETE_BATCH_DOCS,
-      );
-      if (!legacyResult.done) {
-        await ctx.scheduler.runAfter(0, internal.videos.continueVideoDelete, args);
-      }
-      return;
-    }
-
-    const result = await deleteVideoDependentsBatch(
-      ctx,
-      args.videoId,
-      VIDEO_DEPENDENT_DELETE_BATCH_DOCS,
-    );
-    if (!result.done) {
-      await ctx.scheduler.runAfter(0, internal.videos.continueVideoDelete, args);
-    }
+    await deleteDependentsOrContinueLater(ctx, args.videoId);
   },
 });
 
@@ -1242,10 +1006,8 @@ export const setUploadInfo = internalMutation({
       s3MultipartUploadId: args.s3MultipartUploadId,
       s3MultipartPartSizeBytes: args.s3MultipartPartSizeBytes,
       s3MultipartPartCount: args.s3MultipartPartCount,
-      muxUploadId: undefined,
       muxAssetId: undefined,
       muxPlaybackId: undefined,
-      muxAssetStatus: "preparing",
       thumbnailUrl: undefined,
       duration: undefined,
       uploadError: undefined,
@@ -1318,9 +1080,7 @@ export const reconcileUploadedObjectMetadata = internalMutation({
     await ctx.db.patch(args.videoId, {
       fileSize: Number.isFinite(args.fileSize) ? Math.max(0, args.fileSize) : 0,
       contentType: args.contentType,
-      s3MultipartUploadId: undefined,
-      s3MultipartPartSizeBytes: undefined,
-      s3MultipartPartCount: undefined,
+      ...CLEARED_MULTIPART_UPLOAD,
       // Keeps the stale-upload sweep away. While processing, this field is the attempt's proof.
       ...(video.status === "uploading" ? { uploadUpdatedAt: Date.now() } : {}),
     });
@@ -1376,7 +1136,6 @@ export const claimProcessing = internalMutation({
       status: "processing",
       muxAssetId: undefined,
       muxPlaybackId: undefined,
-      muxAssetStatus: "preparing",
       thumbnailUrl: undefined,
       uploadError: undefined,
       uploadUpdatedAt: attempt,
@@ -1403,14 +1162,11 @@ export const markAsReady = internalMutation({
     await ctx.db.patch(args.videoId, {
       muxAssetId: args.muxAssetId,
       muxPlaybackId: args.muxPlaybackId,
-      muxAssetStatus: "ready",
       duration: args.duration,
       thumbnailUrl: args.thumbnailUrl,
       uploadError: undefined,
       status: "ready",
-      s3MultipartUploadId: undefined,
-      s3MultipartPartSizeBytes: undefined,
-      s3MultipartPartCount: undefined,
+      ...CLEARED_MULTIPART_UPLOAD,
       uploadUpdatedAt: Date.now(),
     });
     return true;
@@ -1430,7 +1186,6 @@ export const markMuxAssetAsFailed = internalMutation({
     }
 
     await ctx.db.patch(args.videoId, {
-      muxAssetStatus: "errored",
       uploadError: args.uploadError,
       status: "failed",
       uploadUpdatedAt: Date.now(),
@@ -1461,21 +1216,13 @@ export const finalizeAbandonedUpload = internalMutation({
     uploadError: v.string(),
     ...uploadProof,
   },
-  returns: v.object({
-    removedVersion: v.boolean(),
-  }),
+  returns: v.null(),
   handler: async (ctx, args) => {
     const video = await ctx.db.get(args.videoId);
-    if (!video) {
-      return { removedVersion: true };
+    if (video && stillOwnsVideo(video, args)) {
+      await failOrRollbackUpload(ctx, video, args.uploadError);
     }
-    if (!stillOwnsVideo(video, args)) {
-      return { removedVersion: false };
-    }
-
-    return {
-      removedVersion: await failOrRollbackUpload(ctx, video, args.uploadError),
-    };
+    return null;
   },
 });
 
@@ -1489,9 +1236,7 @@ export const clearMultipartUploadId = internalMutation({
     if (video?.status !== "uploading" || !stillOwnsVideo(video, args)) return;
 
     await ctx.db.patch(args.videoId, {
-      s3MultipartUploadId: undefined,
-      s3MultipartPartSizeBytes: undefined,
-      s3MultipartPartCount: undefined,
+      ...CLEARED_MULTIPART_UPLOAD,
       uploadUpdatedAt: Date.now(),
     });
   },
@@ -1519,33 +1264,14 @@ export const listStaleUploadCandidates = internalQuery({
     limit: v.number(),
   },
   handler: async (ctx, args) => {
-    // New writes always populate uploadUpdatedAt, but retain an explicit
-    // compatibility path for uploads created before that field existed.
-    const legacyCandidates = await ctx.db
+    // Rows without uploadUpdatedAt sort before every number, so they are included.
+    // claimStaleUpload checks their age.
+    const candidates = await ctx.db
       .query("videos")
       .withIndex("by_status_and_upload_updated_at", (q) =>
-        q
-          .eq("status", "uploading")
-          .eq("uploadUpdatedAt", undefined)
-          .lt("_creationTime", args.cutoff),
+        q.eq("status", "uploading").lt("uploadUpdatedAt", args.cutoff),
       )
       .take(args.limit);
-
-    const remaining = args.limit - legacyCandidates.length;
-    const datedCandidates =
-      remaining > 0
-        ? await ctx.db
-            .query("videos")
-            .withIndex("by_status_and_upload_updated_at", (q) =>
-              q
-                .eq("status", "uploading")
-                .gte("uploadUpdatedAt", 0)
-                .lt("uploadUpdatedAt", args.cutoff),
-            )
-            .take(remaining)
-        : [];
-
-    const candidates = [...legacyCandidates, ...datedCandidates];
 
     return candidates.map((video) => ({
       videoId: video._id,
@@ -1577,23 +1303,6 @@ export const claimStaleUpload = internalMutation({
 
     await failOrRollbackUpload(ctx, video, "Upload expired after a period of inactivity.");
     return true;
-  },
-});
-
-export const clearUploadStorageInfo = internalMutation({
-  args: {
-    videoId: v.id("videos"),
-  },
-  handler: async (ctx, args) => {
-    await ctx.db.patch(args.videoId, {
-      s3Key: undefined,
-      s3MultipartUploadId: undefined,
-      s3MultipartPartSizeBytes: undefined,
-      s3MultipartPartCount: undefined,
-      fileSize: undefined,
-      contentType: undefined,
-      uploadUpdatedAt: Date.now(),
-    });
   },
 });
 
@@ -1630,7 +1339,6 @@ export const setMuxAssetReference = internalMutation({
 
     await ctx.db.patch(args.videoId, {
       muxAssetId: args.muxAssetId,
-      muxAssetStatus: "preparing",
       muxLastPolledAt: Date.now(),
     });
     return true;
@@ -1648,27 +1356,6 @@ export const setMuxPlaybackId = internalMutation({
       muxPlaybackId: args.muxPlaybackId,
       thumbnailUrl: args.thumbnailUrl,
     });
-  },
-});
-
-export const getVideoByMuxUploadId = internalQuery({
-  args: {
-    muxUploadId: v.string(),
-  },
-  returns: v.union(
-    v.object({
-      videoId: v.id("videos"),
-    }),
-    v.null(),
-  ),
-  handler: async (ctx, args): Promise<{ videoId: Id<"videos"> } | null> => {
-    const video = await ctx.db
-      .query("videos")
-      .withIndex("by_mux_upload_id", (q) => q.eq("muxUploadId", args.muxUploadId))
-      .unique();
-
-    if (!video) return null;
-    return { videoId: video._id };
   },
 });
 
@@ -1727,14 +1414,11 @@ export const claimMuxProcessingCandidates = internalMutation({
     const claimedAt = Date.now();
     const candidates = [];
     for (const video of videos) {
-      if (!video.muxAssetId) {
-        // Rotate interrupted processing rows to the back of the queue. Without
-        // this write, enough asset-less rows can permanently hide valid work
-        // beyond the bounded scan window.
-        await ctx.db.patch(video._id, { muxLastPolledAt: claimedAt });
-        continue;
-      }
+      // Rotate every row, even interrupted ones without an asset, to the back of
+      // the queue. Without this write, enough asset-less rows can permanently
+      // hide valid work beyond the bounded scan window.
       await ctx.db.patch(video._id, { muxLastPolledAt: claimedAt });
+      if (!video.muxAssetId) continue;
       candidates.push({
         videoId: video._id,
         muxAssetId: video.muxAssetId,
@@ -1778,88 +1462,5 @@ export const finishMediaDeletion = internalMutation({
       MEDIA_DELETION_MAX_BACKOFF_MS,
     );
     await ctx.db.patch(args.id, { s3Key, muxAssetId, attempts, notBefore: Date.now() + backoff });
-  },
-});
-
-export const claimCronLock = internalMutation({
-  args: {
-    name: v.string(),
-    owner: v.string(),
-    ttlMs: v.number(),
-  },
-  handler: async (ctx, args) => {
-    const existing = await ctx.db
-      .query("cronLocks")
-      .withIndex("by_name", (q) => q.eq("name", args.name))
-      .unique();
-    const now = Date.now();
-    if (existing && existing.expiresAt > now) {
-      return false;
-    }
-
-    if (existing) {
-      await ctx.db.patch(existing._id, {
-        owner: args.owner,
-        expiresAt: now + args.ttlMs,
-      });
-    } else {
-      await ctx.db.insert("cronLocks", {
-        name: args.name,
-        owner: args.owner,
-        expiresAt: now + args.ttlMs,
-      });
-    }
-    return true;
-  },
-});
-
-export const releaseCronLock = internalMutation({
-  args: {
-    name: v.string(),
-    owner: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const existing = await ctx.db
-      .query("cronLocks")
-      .withIndex("by_name", (q) => q.eq("name", args.name))
-      .unique();
-    if (existing?.owner === args.owner) {
-      await ctx.db.delete(existing._id);
-    }
-  },
-});
-
-export const getVideoForPlayback = query({
-  args: { videoId: v.id("videos") },
-  handler: async (ctx, args) => {
-    const { video } = await requireVideoAccess(ctx, ctx.actor, args.videoId, "viewer");
-    return video;
-  },
-});
-
-export const incrementViewCount = mutation({
-  args: { token: v.string() },
-  handler: async (ctx, args) => {
-    const shareLink = await ctx.db
-      .query("shareLinks")
-      .withIndex("by_token", (q) => q.eq("token", args.token))
-      .unique();
-
-    if (shareLink) {
-      await ctx.db.patch(shareLink._id, {
-        viewCount: shareLink.viewCount + 1,
-      });
-    }
-  },
-});
-
-export const updateDuration = mutation({
-  args: {
-    videoId: v.id("videos"),
-    duration: v.number(),
-  },
-  handler: async (ctx, args) => {
-    await requireVideoAccess(ctx, ctx.actor, args.videoId, "member");
-    await ctx.db.patch(args.videoId, { duration: args.duration });
   },
 });

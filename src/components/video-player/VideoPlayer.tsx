@@ -1,5 +1,3 @@
-"use client";
-
 import {
   useRef,
   useEffect,
@@ -28,6 +26,7 @@ import {
   ChevronDown,
   RectangleHorizontal,
 } from "lucide-react";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { cn, formatDuration, formatTimestamp } from "@/lib/utils";
 import { triggerDownload } from "@/lib/download";
 import {
@@ -46,7 +45,7 @@ interface Comment {
 
 interface DownloadResult {
   url: string;
-  filename?: string;
+  filename: string;
 }
 
 interface VideoPlayerProps {
@@ -59,15 +58,8 @@ interface VideoPlayerProps {
   initialTime?: number;
   initialPlay?: boolean;
   onPlaybackIssue?: (issue: VideoPlaybackIssue) => void;
-  className?: string;
   allowDownload?: boolean;
-  downloadUrl?: string;
-  downloadFilename?: string;
-  onRequestDownload?: () =>
-    | Promise<DownloadResult | null | undefined>
-    | DownloadResult
-    | null
-    | undefined;
+  onRequestDownload?: () => Promise<DownloadResult | null>;
   qualityOptionsConfig?: Array<{
     id: string;
     label: string;
@@ -127,10 +119,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     initialTime,
     initialPlay = false,
     onPlaybackIssue,
-    className,
     allowDownload = false,
-    downloadUrl,
-    downloadFilename,
     onRequestDownload,
     qualityOptionsConfig,
     selectedQualityId,
@@ -161,7 +150,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   const [playbackRate, setPlaybackRate] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
-  const [scrubTime, setScrubTime] = useState(0);
   const [isDownloading, setIsDownloading] = useState(false);
   const [loopEnabled, setLoopEnabled] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
@@ -251,10 +239,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     (time: number, options?: { play?: boolean }) => {
       applyTime(time);
       if (options?.play) {
-        const video = videoRef.current;
-        if (video) {
-          shuttleRef.current?.play();
-        }
+        shuttleRef.current?.play();
       }
       showControls();
     },
@@ -263,24 +248,18 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
   useImperativeHandle(ref, () => ({ seekTo }), [seekTo]);
 
-  const handleSeekBy = useCallback(
-    (delta: number) => {
-      applyTime((videoRef.current?.currentTime ?? 0) + delta);
-      showControls();
-    },
-    [applyTime, showControls],
-  );
+  const handleSeekBy = (delta: number) => {
+    applyTime((videoRef.current?.currentTime ?? 0) + delta);
+    showControls();
+  };
 
-  const togglePlay = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
-
+  const togglePlay = () => {
     showControls();
 
     shuttleRef.current?.toggle();
-  }, [showControls]);
+  };
 
-  const setVideoVolume = useCallback((nextVolume: number) => {
+  const setVideoVolume = (nextVolume: number) => {
     const video = videoRef.current;
     if (!video) return;
     const clamped = clamp(nextVolume, 0, 1);
@@ -288,40 +267,34 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     video.muted = clamped === 0;
     setVolume(clamped);
     setIsMuted(video.muted);
-  }, []);
+  };
 
-  const toggleMute = useCallback(() => {
+  const toggleMute = () => {
     const video = videoRef.current;
     if (!video) return;
 
     showControls();
 
     if (video.muted || video.volume === 0) {
-      const restored = volumeBeforeMuteRef.current > 0 ? volumeBeforeMuteRef.current : 1;
-      setVideoVolume(restored);
-      video.muted = false;
-      setIsMuted(false);
+      setVideoVolume(volumeBeforeMuteRef.current);
     } else {
       volumeBeforeMuteRef.current = video.volume;
       video.muted = true;
       setIsMuted(true);
     }
-  }, [setVideoVolume, showControls]);
+  };
 
-  const cyclePlaybackRate = useCallback(() => {
-    const video = videoRef.current;
-    if (!video) return;
-
+  const cyclePlaybackRate = () => {
     showControls();
 
-    const currentRate = Math.abs(shuttleRef.current?.rate ?? video.playbackRate);
+    const currentRate = Math.abs(shuttleRef.current?.rate ?? 1);
     const currentIndex = PLAYBACK_RATES.findIndex((rate) => rate === currentRate);
     const nextIndex = currentIndex === -1 ? 2 : (currentIndex + 1) % PLAYBACK_RATES.length;
     const nextRate = PLAYBACK_RATES[nextIndex];
     shuttleRef.current?.setRate(nextRate);
-  }, [showControls]);
+  };
 
-  const toggleFullscreen = useCallback(async () => {
+  const toggleFullscreen = async () => {
     const target = controlsBelow ? wrapperRef.current : containerRef.current;
     if (!target) return;
 
@@ -336,7 +309,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     } catch {
       // Fullscreen can fail in some embedded contexts; ignore gracefully.
     }
-  }, [controlsBelow, showControls]);
+  };
 
   const runShortcut = useEffectEvent((action: PlaybackAction) => {
     showControls();
@@ -394,50 +367,28 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     return bindPlaybackShortcuts(root, editorControls, runShortcut);
   }, [editorControls]);
 
-  const handleDownload = useCallback(async () => {
-    if (!allowDownload || isDownloading) return;
-
+  const handleDownload = async () => {
     showControls();
     setIsDownloading(true);
 
     try {
-      if (onRequestDownload) {
-        const result = await onRequestDownload();
-        if (result?.url) {
-          triggerDownload(result.url, result.filename ?? downloadFilename);
-          return;
-        }
-      }
-
-      if (downloadUrl) {
-        triggerDownload(downloadUrl, downloadFilename);
+      const result = await onRequestDownload();
+      if (result?.url) {
+        triggerDownload(result.url, result.filename);
       }
     } finally {
       setContextMenu(null);
       setIsDownloading(false);
     }
-  }, [
-    allowDownload,
-    isDownloading,
-    onRequestDownload,
-    downloadUrl,
-    downloadFilename,
-    showControls,
-  ]);
+  };
 
-  const copyTimestamp = useCallback(async () => {
-    const timeToCopy = isScrubbing ? scrubTimeRef.current : currentTime;
-    const label = formatTimestamp(timeToCopy);
-    try {
-      await navigator.clipboard.writeText(label);
-    } catch {
-      // Clipboard access may fail on some browsers; ignore silently.
-    }
+  const copyTimestamp = async () => {
+    await copyTextToClipboard(formatTimestamp(currentTime));
     setContextMenu(null);
     showControls();
-  }, [currentTime, isScrubbing, showControls]);
+  };
 
-  const toggleLoop = useCallback(() => {
+  const toggleLoop = () => {
     const video = videoRef.current;
     if (!video) return;
     const next = !loopEnabled;
@@ -445,19 +396,16 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     setLoopEnabled(next);
     setContextMenu(null);
     showControls();
-  }, [loopEnabled, showControls]);
+  };
 
-  const applyQualityLevel = useCallback(
-    (level: number) => {
-      const hls = hlsRef.current;
-      if (!hls) return;
-      hls.currentLevel = level;
-      setSelectedQualityLevel(level);
-      setQualityMenuOpen(false);
-      showControls();
-    },
-    [showControls],
-  );
+  const applyQualityLevel = (level: number) => {
+    const hls = hlsRef.current;
+    if (!hls) return;
+    hls.currentLevel = level;
+    setSelectedQualityLevel(level);
+    setQualityMenuOpen(false);
+    showControls();
+  };
 
   const getTimeFromClientX = useCallback(
     (clientX: number) => {
@@ -471,35 +419,25 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     [duration],
   );
 
-  const startScrub = useCallback(
-    (clientX: number) => {
-      const video = videoRef.current;
-      if (!video || !duration) return;
-
-      wasPlayingBeforeScrubRef.current = shuttleRef.current?.playing ?? !video.paused;
-      shuttleRef.current?.pause();
-      setIsScrubbing(true);
-
-      const nextTime = getTimeFromClientX(clientX);
-      scrubTimeRef.current = nextTime;
-      setScrubTime(nextTime);
-      setCurrentTime(nextTime);
-      onTimeUpdate?.(nextTime);
-    },
-    [duration, getTimeFromClientX, onTimeUpdate],
-  );
-
   const updateScrub = useCallback(
     (clientX: number) => {
-      if (!isScrubbingRef.current) return;
       const nextTime = getTimeFromClientX(clientX);
       scrubTimeRef.current = nextTime;
-      setScrubTime(nextTime);
       setCurrentTime(nextTime);
       onTimeUpdate?.(nextTime);
     },
     [getTimeFromClientX, onTimeUpdate],
   );
+
+  const startScrub = (clientX: number) => {
+    const video = videoRef.current;
+    if (!video || !duration) return;
+
+    wasPlayingBeforeScrubRef.current = shuttleRef.current?.playing ?? !video.paused;
+    shuttleRef.current?.pause();
+    setIsScrubbing(true);
+    updateScrub(clientX);
+  };
 
   const endScrub = useCallback(() => {
     const video = videoRef.current;
@@ -541,7 +479,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     let metadataLoaded = false;
     let frameCallbackId: number | null = null;
     let healthIntervalId: number | null = null;
-    let healthMonitoringActive = false;
     let latestPresentedFrames = 0;
     let playbackHealth = createVideoPlaybackHealthState();
 
@@ -568,7 +505,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     };
 
     function stopPlaybackHealthMonitor() {
-      healthMonitoringActive = false;
       if (frameCallbackId !== null) {
         video.cancelVideoFrameCallback(frameCallbackId);
         frameCallbackId = null;
@@ -582,7 +518,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
     const resumePlaybackIfReady = () => {
       if (
-        cancelled ||
         !metadataLoaded ||
         waitingForResumeSeek ||
         !resumePlaybackOnSourceChangeRef.current ||
@@ -596,7 +531,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     };
 
     const handleLoadedMetadata = () => {
-      if (cancelled) return;
       metadataLoaded = true;
       video.playbackRate = Math.min(Math.abs(shuttleRef.current?.rate ?? 1), 16);
       setDuration(video.duration || 0);
@@ -616,32 +550,28 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     };
 
     const handleLoadedData = () => {
-      if (cancelled) return;
       setIsMediaReady(true);
       setIsBuffering(false);
     };
 
     const handleDurationChange = () => {
-      if (cancelled) return;
       setDuration(video.duration || 0);
     };
 
     const handleTimeUpdate = () => {
-      if (cancelled || isScrubbingRef.current) return;
+      if (isScrubbingRef.current) return;
       const time = video.currentTime || 0;
       setCurrentTime(time);
       reportTimeUpdate(time);
     };
 
     const handlePlay = () => {
-      if (cancelled) return;
       setIsPlaying(true);
       setIsBuffering(false);
       showControls();
     };
 
     const handlePause = () => {
-      if (cancelled) return;
       resetPlaybackHealth();
       setIsPlaying(shuttleRef.current?.playing ?? false);
       setIsBuffering(false);
@@ -649,24 +579,20 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     };
 
     const handleWaiting = () => {
-      if (cancelled) return;
       setIsBuffering(true);
     };
 
     const handlePlaying = () => {
-      if (cancelled) return;
       setIsMediaReady(true);
       setIsBuffering(false);
     };
 
     const handleCanPlay = () => {
-      if (cancelled) return;
       setIsMediaReady(true);
       resumePlaybackIfReady();
     };
 
     const handleError = () => {
-      if (cancelled) return;
       setIsMediaReady(true);
       setIsBuffering(false);
       const mediaError = video.error;
@@ -680,53 +606,44 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     };
 
     const handleSeeking = () => {
-      if (cancelled) return;
       resetPlaybackHealth();
     };
 
     const handleSeeked = () => {
-      if (cancelled) return;
       waitingForResumeSeek = false;
       resetPlaybackHealth();
       resumePlaybackIfReady();
     };
 
     const handleVolumeChange = () => {
-      if (cancelled) return;
       setVolume(video.volume);
       setIsMuted(video.muted || video.volume === 0);
     };
 
     const handleRateChange = () => {
-      if (cancelled) return;
       setPlaybackRate(shuttleRef.current?.rate ?? video.playbackRate ?? 1);
     };
 
     const handleProgress = () => {
-      if (cancelled) return;
       updateBuffered();
     };
 
     const handleEnded = () => {
-      if (cancelled) return;
       setIsPlaying(false);
       setControlsVisible(true);
     };
 
     const startPlaybackHealthMonitor = () => {
       if (isHlsSource(src) || typeof video.requestVideoFrameCallback !== "function") return;
-      healthMonitoringActive = true;
       document.addEventListener("visibilitychange", handleVisibilityChange);
 
       const recordPresentedFrame: VideoFrameRequestCallback = (_now, metadata) => {
-        if (cancelled || !healthMonitoringActive) return;
         latestPresentedFrames = metadata.presentedFrames;
         frameCallbackId = video.requestVideoFrameCallback(recordPresentedFrame);
       };
 
       frameCallbackId = video.requestVideoFrameCallback(recordPresentedFrame);
       healthIntervalId = window.setInterval(() => {
-        if (cancelled) return;
         const result = observeVideoPlayback(playbackHealth, {
           nowMs: performance.now(),
           mediaTime: video.currentTime,
@@ -736,21 +653,16 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
           buffering: video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA,
           visible: document.visibilityState === "visible",
         });
-        playbackHealth = result.state;
-        if (playbackHealth.monitoringComplete) {
-          stopPlaybackHealthMonitor();
-          return;
-        }
         if (result.issueDetected) {
-          const issue = {
+          reportPlaybackIssue({
             type: "frozen-video",
             currentTime: video.currentTime,
             wasPlaying: !video.paused && !video.ended,
-          } as const;
-          resumePlaybackOnSourceChangeRef.current = issue.wasPlaying;
-          notifyPlaybackIssue(issue);
-          stopPlaybackHealthMonitor();
+          });
+          return;
         }
+        playbackHealth = result.state;
+        if (playbackHealth.monitoringComplete) stopPlaybackHealthMonitor();
       }, 500);
     };
 
@@ -759,7 +671,6 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       resumeTimeOnSourceChangeRef.current =
         currentSourceTime > 0 ? currentSourceTime : resumeTimeOnSourceChangeRef.current;
 
-      // Clean up any previous HLS instance.
       if (hlsRef.current) {
         hlsRef.current.destroy();
         hlsRef.current = null;
@@ -780,7 +691,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
       if (isHlsSource(src)) {
         const hlsRuntime = await loadHlsRuntime();
-        if (!hlsRuntime || cancelled) return;
+        if (cancelled) return;
         const { default: Hls } = hlsRuntime;
 
         if (Hls.isSupported()) {
@@ -835,22 +746,24 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       startPlaybackHealthMonitor();
     };
 
-    video.addEventListener("loadedmetadata", handleLoadedMetadata);
-    video.addEventListener("loadeddata", handleLoadedData);
-    video.addEventListener("durationchange", handleDurationChange);
-    video.addEventListener("timeupdate", handleTimeUpdate);
-    video.addEventListener("play", handlePlay);
-    video.addEventListener("pause", handlePause);
-    video.addEventListener("waiting", handleWaiting);
-    video.addEventListener("playing", handlePlaying);
-    video.addEventListener("canplay", handleCanPlay);
-    video.addEventListener("error", handleError);
-    video.addEventListener("seeking", handleSeeking);
-    video.addEventListener("seeked", handleSeeked);
-    video.addEventListener("volumechange", handleVolumeChange);
-    video.addEventListener("ratechange", handleRateChange);
-    video.addEventListener("progress", handleProgress);
-    video.addEventListener("ended", handleEnded);
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    video.addEventListener("loadedmetadata", handleLoadedMetadata, { signal });
+    video.addEventListener("loadeddata", handleLoadedData, { signal });
+    video.addEventListener("durationchange", handleDurationChange, { signal });
+    video.addEventListener("timeupdate", handleTimeUpdate, { signal });
+    video.addEventListener("play", handlePlay, { signal });
+    video.addEventListener("pause", handlePause, { signal });
+    video.addEventListener("waiting", handleWaiting, { signal });
+    video.addEventListener("playing", handlePlaying, { signal });
+    video.addEventListener("canplay", handleCanPlay, { signal });
+    video.addEventListener("error", handleError, { signal });
+    video.addEventListener("seeking", handleSeeking, { signal });
+    video.addEventListener("seeked", handleSeeked, { signal });
+    video.addEventListener("volumechange", handleVolumeChange, { signal });
+    video.addEventListener("ratechange", handleRateChange, { signal });
+    video.addEventListener("progress", handleProgress, { signal });
+    video.addEventListener("ended", handleEnded, { signal });
 
     attachSource().catch(() => {
       // If HLS import fails, fall back to setting the src directly.
@@ -873,22 +786,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
       shuttleRef.current?.pause();
       stopPlaybackHealthMonitor();
 
-      video.removeEventListener("loadedmetadata", handleLoadedMetadata);
-      video.removeEventListener("loadeddata", handleLoadedData);
-      video.removeEventListener("durationchange", handleDurationChange);
-      video.removeEventListener("timeupdate", handleTimeUpdate);
-      video.removeEventListener("play", handlePlay);
-      video.removeEventListener("pause", handlePause);
-      video.removeEventListener("waiting", handleWaiting);
-      video.removeEventListener("playing", handlePlaying);
-      video.removeEventListener("canplay", handleCanPlay);
-      video.removeEventListener("error", handleError);
-      video.removeEventListener("seeking", handleSeeking);
-      video.removeEventListener("seeked", handleSeeked);
-      video.removeEventListener("volumechange", handleVolumeChange);
-      video.removeEventListener("ratechange", handleRateChange);
-      video.removeEventListener("progress", handleProgress);
-      video.removeEventListener("ended", handleEnded);
+      listeners.abort();
 
       if (hlsRef.current) {
         hlsRef.current.destroy();
@@ -953,31 +851,14 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     };
   }, [qualityMenuOpen]);
 
-  const displayTime = isScrubbing ? scrubTime : currentTime;
-  const playedPercent = duration > 0 ? clamp(displayTime / duration, 0, 1) : 0;
-  const canDownload = allowDownload && (Boolean(downloadUrl) || Boolean(onRequestDownload));
-  const isHls = isHlsSource(src);
+  const playedPercent = duration > 0 ? clamp(currentTime / duration, 0, 1) : 0;
+  const canDownload = allowDownload && Boolean(onRequestDownload);
   const hasExternalQualityOptions = Boolean(
     qualityOptionsConfig && qualityOptionsConfig.length > 0,
   );
-  const qualityLabel = useMemo(() => {
-    if (hasExternalQualityOptions) {
-      return (
-        qualityOptionsConfig?.find((option) => option.id === selectedQualityId)?.label ?? "Quality"
-      );
-    }
-    if (!isHls) return "Original";
-    if (selectedQualityLevel === AUTO_QUALITY_LEVEL) return "Auto";
-    return qualityOptions.find((option) => option.level === selectedQualityLevel)?.label ?? "Auto";
-  }, [
-    hasExternalQualityOptions,
-    isHls,
-    qualityOptions,
-    qualityOptionsConfig,
-    selectedQualityId,
-    selectedQualityLevel,
-  ]);
-  const hasManualQualityOptions = isHls && qualityOptions.length > 0;
+  const qualityLabel = hasExternalQualityOptions
+    ? (qualityOptionsConfig.find((option) => option.id === selectedQualityId)?.label ?? "Quality")
+    : (qualityOptions.find((option) => option.level === selectedQualityLevel)?.label ?? "Auto");
   const isExternalControls = controlsBelow && !isFullscreen;
 
   // ── Controls content (timeline + buttons) ─────────────────────────
@@ -1006,7 +887,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
         {/* Comment markers */}
         {groupedMarkers.map((marker) => {
           const isResolved = marker.comment.resolved;
-          const isActive = Math.abs(displayTime - marker.comment.timestampSeconds) < 1.5;
+          const isActive = Math.abs(currentTime - marker.comment.timestampSeconds) < 1.5;
           return (
             <button
               key={marker.comment._id}
@@ -1088,7 +969,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
 
         <div className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/90">
           <span className="font-mono">
-            {formatDuration(displayTime)} / {formatDuration(duration || 0)}
+            {formatDuration(currentTime)} / {formatDuration(duration || 0)}
           </span>
         </div>
 
@@ -1155,36 +1036,25 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
                 onClick={(e) => e.stopPropagation()}
               >
                 {hasExternalQualityOptions ? (
-                  <>
-                    {qualityOptionsConfig?.map((option) => (
-                      <button
-                        key={option.id}
-                        type="button"
-                        onClick={() => {
-                          if (option.disabled) return;
-                          onSelectQuality?.(option.id);
-                          setQualityMenuOpen(false);
-                          showControls();
-                        }}
-                        disabled={option.disabled}
-                        className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-white/95 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <span>{option.label}</span>
-                        {selectedQualityId === option.id && <Check className="h-4 w-4" />}
-                      </button>
-                    ))}
-                  </>
-                ) : hasManualQualityOptions ? (
-                  <>
+                  qualityOptionsConfig.map((option) => (
                     <button
+                      key={option.id}
                       type="button"
-                      onClick={() => applyQualityLevel(AUTO_QUALITY_LEVEL)}
-                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-white/95 transition hover:bg-white/10"
+                      onClick={() => {
+                        onSelectQuality?.(option.id);
+                        setQualityMenuOpen(false);
+                        showControls();
+                      }}
+                      disabled={option.disabled}
+                      className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-white/95 transition hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      <span>Auto</span>
-                      {selectedQualityLevel === AUTO_QUALITY_LEVEL && <Check className="h-4 w-4" />}
+                      <span>{option.label}</span>
+                      {selectedQualityId === option.id && <Check className="h-4 w-4" />}
                     </button>
-                    {qualityOptions.map((option) => (
+                  ))
+                ) : qualityOptions.length > 0 ? (
+                  [{ level: AUTO_QUALITY_LEVEL, label: "Auto" }, ...qualityOptions].map(
+                    (option) => (
                       <button
                         key={option.level}
                         type="button"
@@ -1194,11 +1064,11 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
                         <span>{option.label}</span>
                         {selectedQualityLevel === option.level && <Check className="h-4 w-4" />}
                       </button>
-                    ))}
-                  </>
+                    ),
+                  )
                 ) : (
                   <div className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-white/85">
-                    <span>{isHls ? "Auto (browser)" : "Original source"}</span>
+                    <span>Auto (browser)</span>
                     <Check className="h-4 w-4" />
                   </div>
                 )}
@@ -1258,11 +1128,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
   return (
     <div
       ref={wrapperRef}
-      className={cn(
-        "relative",
-        controlsBelow ? "flex min-h-0 flex-1 flex-col bg-black" : "",
-        className,
-      )}
+      className={cn("relative", controlsBelow ? "flex min-h-0 flex-1 flex-col bg-black" : "")}
     >
       <div
         ref={containerRef}
@@ -1394,7 +1260,7 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
               className="flex w-full items-center gap-2 rounded-md px-2.5 py-2 text-left text-white/95 transition hover:bg-white/10"
             >
               <Timer className="h-4 w-4" />
-              Copy timestamp ({formatTimestamp(displayTime)})
+              Copy timestamp ({formatTimestamp(currentTime)})
             </button>
             <button
               type="button"
@@ -1421,5 +1287,3 @@ export const VideoPlayer = forwardRef<VideoPlayerHandle, VideoPlayerProps>(funct
     </div>
   );
 });
-
-VideoPlayer.displayName = "VideoPlayer";

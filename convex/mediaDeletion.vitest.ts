@@ -1,9 +1,6 @@
-/// <reference types="vite/client" />
-
-import { convexTest } from "convex-test";
 import { beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import schema from "./schema";
+import { createTest, OWNER, seedVideo as seed } from "./test.setup";
 
 const MINUTE = 60 * 1000;
 const DAY_MINUTES = 24 * 60;
@@ -19,47 +16,16 @@ vi.mock("./mux", async (original) => ({
   deleteMuxAsset,
 }));
 
-const modules = import.meta.glob("./**/*.ts");
-
 beforeEach(() => {
   send.mockReset().mockResolvedValue({});
   deleteMuxAsset.mockReset().mockResolvedValue(undefined);
 });
 
 async function seedVideo() {
-  const t = convexTest(schema, modules);
-  const ids = await t.run(async (ctx) => {
-    const teamId = await ctx.db.insert("teams", {
-      name: "Garden",
-      slug: "garden",
-      ownerClerkId: "owner",
-      plan: "basic",
-    });
-    await ctx.db.insert("teamMembers", {
-      teamId,
-      userClerkId: "owner",
-      userEmail: "owner@example.com",
-      userName: "Owner",
-      role: "owner",
-    });
-    const projectId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
-    const videoId = await ctx.db.insert("videos", {
-      projectId,
-      uploadedByClerkId: "owner",
-      uploaderName: "Owner",
-      title: "Cut",
-      visibility: "public",
-      publicId: "public",
-      status: "ready",
-      workflowStatus: "review",
-      s3Key: "videos/cut.mp4",
-      muxAssetId: "asset",
-    });
-    return { projectId, videoId };
-  });
-  const owner = { subject: "owner", email: "owner@example.com", name: "Owner" };
+  const t = createTest();
+  const ids = await seed(t, { s3Key: "videos/cut.mp4", muxAssetId: "asset" });
   return {
-    t: t.withIdentity(owner),
+    t: t.withIdentity(OWNER),
     sweep: () => t.action(internal.videoActions.sweepMediaDeletions, {}),
     queued: () => t.run((ctx) => ctx.db.query("mediaDeletions").collect()),
     ...ids,

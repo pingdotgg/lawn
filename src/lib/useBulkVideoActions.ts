@@ -1,4 +1,3 @@
-import { useCallback, useMemo } from "react";
 import { useMutation } from "convex/react";
 import { api } from "@convex/_generated/api";
 import type { Id } from "@convex/_generated/dataModel";
@@ -37,25 +36,22 @@ export function useBulkVideoActions() {
     }
   });
 
-  const deleteVideos = useCallback(
-    (videoIds: readonly Id<"videos">[]) =>
-      runBulkVideoAction(
-        videoIds,
-        (chunk) => removeStacks({ videoIds: chunk }),
-        "Failed to delete videos",
-      ),
-    [removeStacks],
-  );
+  const deleteVideos = (videoIds: readonly Id<"videos">[]) =>
+    runBulkVideoAction(
+      videoIds,
+      (chunk) => removeStacks({ videoIds: chunk }),
+      "Failed to delete videos",
+    );
 
-  const setWorkflowStatus = useCallback(
-    (videoIds: readonly Id<"videos">[], workflowStatus: VideoWorkflowStatus) =>
-      runBulkVideoAction(
-        videoIds,
-        (chunk) => updateWorkflowStatusMany({ videoIds: chunk, workflowStatus }),
-        "Failed to update status",
-      ),
-    [updateWorkflowStatusMany],
-  );
+  const setWorkflowStatus = (
+    videoIds: readonly Id<"videos">[],
+    workflowStatus: VideoWorkflowStatus,
+  ) =>
+    runBulkVideoAction(
+      videoIds,
+      (chunk) => updateWorkflowStatusMany({ videoIds: chunk, workflowStatus }),
+      "Failed to update status",
+    );
 
-  return useMemo(() => ({ deleteVideos, setWorkflowStatus }), [deleteVideos, setWorkflowStatus]);
+  return { deleteVideos, setWorkflowStatus };
 }

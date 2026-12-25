@@ -6,7 +6,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { VideoPlayer, type VideoPlayerHandle } from "@/components/video-player/VideoPlayer";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { CardContent } from "@/components/ui/card";
+import { StatusCard } from "@/components/StatusCard";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -16,10 +17,10 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { CommentText } from "@/components/comments/CommentText";
+import { PublicCommentThreads } from "@/components/comments/PublicCommentThreads";
 import { triggerDownload } from "@/lib/download";
 import { watchPath } from "@/lib/routes";
-import { cn, formatDuration, formatTimestamp, formatRelativeTime } from "@/lib/utils";
+import { cn, formatDuration, formatTimestamp } from "@/lib/utils";
 import {
   AlertCircle,
   Layers3,
@@ -167,26 +168,10 @@ export default function WatchPage() {
     setDownloadError(null);
   }, [publicId]);
 
-  const flattenedComments = useMemo(() => {
-    if (!comments) return [] as Array<{ _id: string; timestampSeconds: number; resolved: boolean }>;
-
-    const markers: Array<{ _id: string; timestampSeconds: number; resolved: boolean }> = [];
-    for (const comment of comments) {
-      markers.push({
-        _id: comment._id,
-        timestampSeconds: comment.timestampSeconds,
-        resolved: comment.resolved,
-      });
-      for (const reply of comment.replies) {
-        markers.push({
-          _id: reply._id,
-          timestampSeconds: reply.timestampSeconds,
-          resolved: reply.resolved,
-        });
-      }
-    }
-    return markers;
-  }, [comments]);
+  const flattenedComments = useMemo(
+    () => (comments ?? []).flatMap((comment) => [comment, ...comment.replies]),
+    [comments],
+  );
 
   const handleSubmitComment = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -236,53 +221,80 @@ export default function WatchPage() {
 
   if (videoData?.processing) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f0f0e8] p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border-2 border-[#1a1a1a]">
-              <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#1a1a1a]/20 border-t-[#1a1a1a]" />
-            </div>
-            <CardTitle>Processing video</CardTitle>
-            <CardDescription>
-              {videoData.title ? `“${videoData.title}” is` : "This video is"} still processing and
-              will be ready to watch shortly. This page updates automatically.
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      </div>
+      <StatusCard
+        icon={
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#1a1a1a]/20 border-t-[#1a1a1a]" />
+        }
+        tone="plain"
+        title="Processing video"
+        description={
+          <>
+            {videoData.title ? `“${videoData.title}” is` : "This video is"} still processing and
+            will be ready to watch shortly. This page updates automatically.
+          </>
+        }
+      />
     );
   }
 
   if (!videoData?.video) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f0f0e8] p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border-2 border-[#dc2626] bg-[#dc2626]/10">
-              <AlertCircle className="h-6 w-6 text-[#dc2626]" />
-            </div>
-            <CardTitle>Video unavailable</CardTitle>
-            <CardDescription>
-              This video is private, invalid, or no longer available.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Link to="/" preload="intent" className="block">
-              <Button variant="outline" className="w-full">
-                Go to lawn
-              </Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
+      <StatusCard
+        icon={<AlertCircle className="h-6 w-6 text-[#dc2626]" />}
+        tone="error"
+        title="Video unavailable"
+        description="This video is private, invalid, or no longer available."
+      >
+        <CardContent>
+          <Link to="/" preload="intent" className="block">
+            <Button variant="outline" className="w-full">
+              Go to lawn
+            </Button>
+          </Link>
+        </CardContent>
+      </StatusCard>
     );
   }
 
   const video = videoData.video;
+  const commentComposer =
+    isUserLoaded && user ? (
+      <form onSubmit={handleSubmitComment} className="space-y-2">
+        <div className="flex items-center gap-2 text-xs text-[#666]">
+          <Clock className="h-3.5 w-3.5" />
+          Comment at {formatTimestamp(currentTime)}
+        </div>
+        <Textarea
+          value={commentText}
+          onChange={(event) => setCommentText(event.target.value)}
+          placeholder="Leave a comment..."
+          className="min-h-[90px] text-sm"
+        />
+        {commentError ? <p className="text-xs text-[#dc2626]">{commentError}</p> : null}
+        <Button
+          type="submit"
+          size="sm"
+          disabled={!commentText.trim() || isSubmittingComment}
+          className="w-full"
+        >
+          <MessageSquare className="mr-1.5 h-4 w-4" />
+          {isSubmittingComment ? "Posting..." : "Post comment"}
+        </Button>
+      </form>
+    ) : (
+      <a
+        href={`/sign-in?redirect_url=${encodeURIComponent(`/watch/${publicId}`)}`}
+        className="block"
+      >
+        <Button className="w-full">
+          <MessageSquare className="mr-1.5 h-4 w-4" />
+          Sign in to comment
+        </Button>
+      </a>
+    );
 
   return (
     <div className="flex h-[100dvh] flex-col bg-[#f0f0e8]">
-      {/* Header */}
       <header className="flex flex-shrink-0 items-center justify-between border-b-2 border-[#1a1a1a] bg-[#f0f0e8] px-5 py-3">
         <div className="flex items-center gap-4">
           <Link
@@ -310,7 +322,6 @@ export default function WatchPage() {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-8"
                   aria-label={`Select version, currently v${video.versionNumber}`}
                 >
                   <Layers3 className="h-4 w-4" />
@@ -342,7 +353,6 @@ export default function WatchPage() {
           <Button
             variant="outline"
             size="sm"
-            className="h-8"
             onClick={() => void handleDownload()}
             disabled={isDownloading}
             aria-label={isDownloading ? "Preparing download" : "Download video"}
@@ -379,9 +389,7 @@ export default function WatchPage() {
         </div>
       </header>
 
-      {/* Main content - horizontal split */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Video player area */}
         <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-black">
           {downloadError ? (
             <div
@@ -418,7 +426,6 @@ export default function WatchPage() {
                 comments={flattenedComments}
                 onTimeUpdate={setCurrentTime}
                 onPlaybackIssue={handlePlaybackIssue}
-                allowDownload={false}
                 controlsBelow
               />
             </>
@@ -426,10 +433,7 @@ export default function WatchPage() {
             <div className="flex flex-1 items-center justify-center">
               <div className="flex flex-col items-center gap-3 text-white">
                 <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white/80" />
-                <p className="text-sm font-medium text-white/85">
-                  {activePlaybackError ??
-                    (isLoadingPlayback ? "Loading stream..." : "Preparing stream...")}
-                </p>
+                <p className="text-sm font-medium text-white/85">Preparing stream...</p>
               </div>
             </div>
           )}
@@ -457,99 +461,14 @@ export default function WatchPage() {
           </div>
 
           <div className="flex-1 space-y-4 overflow-y-auto p-4">
-            {comments === undefined ? (
-              <p className="text-sm text-[#888]">Loading comments...</p>
-            ) : comments.length === 0 ? (
-              <p className="text-sm text-[#888]">No comments yet.</p>
-            ) : (
-              <div className="space-y-3">
-                {comments.map((comment) => (
-                  <article key={comment._id} className="border-2 border-[#1a1a1a] bg-[#f0f0e8] p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-sm font-bold text-[#1a1a1a]">{comment.userName}</div>
-                      <button
-                        type="button"
-                        className="font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a]"
-                        onClick={() =>
-                          playerRef.current?.seekTo(comment.timestampSeconds, { play: true })
-                        }
-                      >
-                        {formatTimestamp(comment.timestampSeconds)}
-                      </button>
-                    </div>
-                    <p className="mt-1 text-sm break-words whitespace-pre-wrap text-[#1a1a1a]">
-                      <CommentText text={comment.text} />
-                    </p>
-                    <p className="mt-1 text-[11px] text-[#888]">
-                      {formatRelativeTime(comment._creationTime)}
-                    </p>
-
-                    {comment.replies.length > 0 ? (
-                      <div className="mt-3 ml-4 space-y-2 border-l-2 border-[#1a1a1a] pl-3">
-                        {comment.replies.map((reply) => (
-                          <div key={reply._id} className="text-sm">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-[#1a1a1a]">{reply.userName}</span>
-                              <button
-                                type="button"
-                                className="font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a]"
-                                onClick={() =>
-                                  playerRef.current?.seekTo(reply.timestampSeconds, {
-                                    play: true,
-                                  })
-                                }
-                              >
-                                {formatTimestamp(reply.timestampSeconds)}
-                              </button>
-                            </div>
-                            <p className="break-words whitespace-pre-wrap text-[#1a1a1a]">
-                              <CommentText text={reply.text} />
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                  </article>
-                ))}
-              </div>
-            )}
+            <PublicCommentThreads
+              comments={comments}
+              onSeek={(seconds) => playerRef.current?.seekTo(seconds, { play: true })}
+            />
           </div>
 
           <div className="flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8] p-4">
-            {isUserLoaded && user ? (
-              <form onSubmit={handleSubmitComment} className="space-y-2">
-                <div className="flex items-center gap-2 text-xs text-[#666]">
-                  <Clock className="h-3.5 w-3.5" />
-                  Comment at {formatTimestamp(currentTime)}
-                </div>
-                <Textarea
-                  value={commentText}
-                  onChange={(event) => setCommentText(event.target.value)}
-                  placeholder="Leave a comment..."
-                  className="min-h-[90px] text-sm"
-                />
-                {commentError ? <p className="text-xs text-[#dc2626]">{commentError}</p> : null}
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!commentText.trim() || isSubmittingComment}
-                  className="w-full"
-                >
-                  <MessageSquare className="mr-1.5 h-4 w-4" />
-                  {isSubmittingComment ? "Posting..." : "Post comment"}
-                </Button>
-              </form>
-            ) : (
-              <a
-                href={`/sign-in?redirect_url=${encodeURIComponent(`/watch/${publicId}`)}`}
-                className="block"
-              >
-                <Button className="w-full">
-                  <MessageSquare className="mr-1.5 h-4 w-4" />
-                  Sign in to comment
-                </Button>
-              </a>
-            )}
+            {commentComposer}
           </div>
         </aside>
       </div>
@@ -577,99 +496,17 @@ export default function WatchPage() {
           </div>
 
           <div className="flex-1 space-y-4 overflow-y-auto p-4">
-            {comments === undefined ? (
-              <p className="text-sm text-[#888]">Loading comments...</p>
-            ) : comments.length === 0 ? (
-              <p className="text-sm text-[#888]">No comments yet.</p>
-            ) : (
-              <div className="space-y-3">
-                {comments.map((comment) => (
-                  <article key={comment._id} className="border-2 border-[#1a1a1a] bg-[#f0f0e8] p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="text-sm font-bold text-[#1a1a1a]">{comment.userName}</div>
-                      <button
-                        type="button"
-                        className="font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a]"
-                        onClick={() => {
-                          playerRef.current?.seekTo(comment.timestampSeconds, { play: true });
-                          setMobileCommentsOpen(false);
-                        }}
-                      >
-                        {formatTimestamp(comment.timestampSeconds)}
-                      </button>
-                    </div>
-                    <p className="mt-1 text-sm break-words whitespace-pre-wrap text-[#1a1a1a]">
-                      <CommentText text={comment.text} />
-                    </p>
-                    <p className="mt-1 text-[11px] text-[#888]">
-                      {formatRelativeTime(comment._creationTime)}
-                    </p>
-
-                    {comment.replies.length > 0 ? (
-                      <div className="mt-3 ml-4 space-y-2 border-l-2 border-[#1a1a1a] pl-3">
-                        {comment.replies.map((reply) => (
-                          <div key={reply._id} className="text-sm">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-[#1a1a1a]">{reply.userName}</span>
-                              <button
-                                type="button"
-                                className="font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a]"
-                                onClick={() => {
-                                  playerRef.current?.seekTo(reply.timestampSeconds, { play: true });
-                                  setMobileCommentsOpen(false);
-                                }}
-                              >
-                                {formatTimestamp(reply.timestampSeconds)}
-                              </button>
-                            </div>
-                            <p className="break-words whitespace-pre-wrap text-[#1a1a1a]">
-                              <CommentText text={reply.text} />
-                            </p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
-                  </article>
-                ))}
-              </div>
-            )}
+            <PublicCommentThreads
+              comments={comments}
+              onSeek={(seconds) => {
+                playerRef.current?.seekTo(seconds, { play: true });
+                setMobileCommentsOpen(false);
+              }}
+            />
           </div>
 
           <div className="pb-safe flex-shrink-0 border-t-2 border-[#1a1a1a] bg-[#f0f0e8] p-4">
-            {isUserLoaded && user ? (
-              <form onSubmit={handleSubmitComment} className="space-y-2">
-                <div className="flex items-center gap-2 text-xs text-[#666]">
-                  <Clock className="h-3.5 w-3.5" />
-                  Comment at {formatTimestamp(currentTime)}
-                </div>
-                <Textarea
-                  value={commentText}
-                  onChange={(event) => setCommentText(event.target.value)}
-                  placeholder="Leave a comment..."
-                  className="min-h-[90px] text-sm"
-                />
-                {commentError ? <p className="text-xs text-[#dc2626]">{commentError}</p> : null}
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={!commentText.trim() || isSubmittingComment}
-                  className="w-full"
-                >
-                  <MessageSquare className="mr-1.5 h-4 w-4" />
-                  {isSubmittingComment ? "Posting..." : "Post comment"}
-                </Button>
-              </form>
-            ) : (
-              <a
-                href={`/sign-in?redirect_url=${encodeURIComponent(`/watch/${publicId}`)}`}
-                className="block"
-              >
-                <Button className="w-full">
-                  <MessageSquare className="mr-1.5 h-4 w-4" />
-                  Sign in to comment
-                </Button>
-              </a>
-            )}
+            {commentComposer}
           </div>
         </div>
       )}

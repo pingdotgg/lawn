@@ -33,5 +33,5 @@ Read the [agent guide](https://lawn.video/skill.md) (also available via `lawn sk
 
 - [Setup](docs/setup.md)
 - [Deployment](docs/deployment.md)
-- [Philosophy](docs/philosophy.md)
+- [Design language](CLAUDE.md#design-language)
 - [Agents](docs/agents.md)

@@ -1,6 +1,3 @@
-"use client";
-
-import { useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import { Id } from "../../../convex/_generated/dataModel";
 import { FunctionReturnType } from "convex/server";
@@ -10,28 +7,18 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 type ThreadedComments = FunctionReturnType<typeof api.comments.getThreaded>;
 
 interface CommentListProps {
-  videoId: Id<"videos">;
-  comments?: ThreadedComments;
+  comments: ThreadedComments | undefined;
   onTimestampClick: (seconds: number) => void;
   highlightedCommentId?: Id<"comments">;
   canResolve?: boolean;
 }
 
-export function CommentList(props: CommentListProps) {
-  const {
-    videoId,
-    comments: providedComments,
-    onTimestampClick,
-    highlightedCommentId,
-    canResolve = false,
-  } = props;
-  const hasProvidedComments = "comments" in props;
-  const queriedComments = useQuery(
-    api.comments.getThreaded,
-    hasProvidedComments ? "skip" : { videoId },
-  );
-  const comments = hasProvidedComments ? providedComments : queriedComments;
-
+export function CommentList({
+  comments,
+  onTimestampClick,
+  highlightedCommentId,
+  canResolve = false,
+}: CommentListProps) {
   if (comments === undefined) {
     return <div className="p-4 text-center text-[#888]">Loading...</div>;
   }

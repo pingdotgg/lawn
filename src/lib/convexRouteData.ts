@@ -28,25 +28,17 @@ export function makeRouteQuerySpec<Query extends FunctionReference<"query">>(
   };
 }
 
-type PrewarmSpecsOptions = {
-  dedupeMs?: number;
-  extendSubscriptionFor?: number;
-};
-
 const lastPrewarmedAt = new Map<string, number>();
 
 export function prewarmSpecs(
   convex: ConvexReactClient,
   specs: RouteQuerySpec<FunctionReference<"query">>[],
-  options: PrewarmSpecsOptions = {},
 ) {
-  const dedupeMs = options.dedupeMs ?? PREWARM_DEDUPE_MS;
-  const extendSubscriptionFor = options.extendSubscriptionFor ?? PREWARM_EXTEND_MS;
   const now = Date.now();
 
   for (const spec of specs) {
     const previous = lastPrewarmedAt.get(spec.key);
-    if (previous !== undefined && now - previous < dedupeMs) {
+    if (previous !== undefined && now - previous < PREWARM_DEDUPE_MS) {
       continue;
     }
 
@@ -56,7 +48,7 @@ export function prewarmSpecs(
       convex.prewarmQuery({
         query: spec.query,
         args: spec.args,
-        extendSubscriptionFor,
+        extendSubscriptionFor: PREWARM_EXTEND_MS,
       });
     } catch (error) {
       // Prewarm failures should never block navigation.
@@ -66,8 +58,4 @@ export function prewarmSpecs(
       });
     }
   }
-}
-
-export function resetPrewarmDedupeForTests() {
-  lastPrewarmedAt.clear();
 }

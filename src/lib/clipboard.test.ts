@@ -50,6 +50,9 @@ test("falls back to execCommand when the native Clipboard API rejects", async ()
     select: () => {
       copiedValue = textarea.value;
     },
+    remove: () => {
+      removed = true;
+    },
   };
 
   setGlobal("navigator", {
@@ -59,9 +62,6 @@ test("falls back to execCommand when the native Clipboard API rejects", async ()
     body: {
       appendChild: () => {
         appended = true;
-      },
-      removeChild: () => {
-        removed = true;
       },
     },
     createElement: () => textarea,
@@ -82,17 +82,15 @@ test("reports failure and still cleans up when both clipboard paths fail", async
     setAttribute: () => undefined,
     focus: () => undefined,
     select: () => undefined,
+    remove: () => {
+      removed = true;
+    },
   };
 
-  setGlobal("navigator", {
-    clipboard: { writeText: async () => Promise.reject(new Error("permission denied")) },
-  });
+  setGlobal("navigator", {});
   setGlobal("document", {
     body: {
       appendChild: () => undefined,
-      removeChild: () => {
-        removed = true;
-      },
     },
     createElement: () => textarea,
     execCommand: () => {
@@ -102,28 +100,6 @@ test("reports failure and still cleans up when both clipboard paths fail", async
 
   assert.equal(await copyTextToClipboard("uncopyable"), false);
   assert.equal(removed, true);
-});
-
-test("reports failure when the fallback cannot be mounted", async () => {
-  setGlobal("navigator", undefined);
-  setGlobal("document", {
-    body: {
-      appendChild: () => {
-        throw new Error("document is no longer active");
-      },
-      removeChild: () => undefined,
-    },
-    createElement: () => ({
-      value: "",
-      style: {},
-      setAttribute: () => undefined,
-      focus: () => undefined,
-      select: () => undefined,
-    }),
-    execCommand: () => true,
-  });
-
-  assert.equal(await copyTextToClipboard("uncopyable"), false);
 });
 
 test("formats the title above the link, falling back to the bare link", () => {

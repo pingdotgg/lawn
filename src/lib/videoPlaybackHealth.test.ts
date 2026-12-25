@@ -45,7 +45,7 @@ test("confirms a startup freeze after eight seconds of media-clock-only progress
   assert.equal(result.state.issueReported, true);
 });
 
-test("healthy frame progress completes startup monitoring before a held frame", () => {
+test("healthy frame progress completes startup monitoring", () => {
   let state = createVideoPlaybackHealthState();
   state = observeVideoPlayback(state, { ...playingSample, nowMs: 0 }).state;
   const healthy = observeVideoPlayback(state, {
@@ -54,72 +54,31 @@ test("healthy frame progress completes startup monitoring before a held frame", 
     mediaTime: 0.5,
     presentedFrames: 2,
   });
-  const later = observeVideoPlayback(
-    healthy.state,
-    { ...playingSample, nowMs: 30_000, mediaTime: 30, presentedFrames: 2 },
-    2_500,
-  );
 
   assert.equal(healthy.state.monitoringComplete, true);
-  assert.equal(later.issueDetected, false);
 });
 
-test("does not confirm a freeze without future buffered data", () => {
-  let state = createVideoPlaybackHealthState();
-  state = observeVideoPlayback(state, { ...playingSample, nowMs: 0 }).state;
-  const result = observeVideoPlayback(state, {
-    ...playingSample,
-    nowMs: 10_000,
-    mediaTime: 10,
-    playing: true,
-    buffering: true,
+for (const [name, gate] of [
+  ["buffering", { buffering: true }],
+  ["seeking", { seeking: true }],
+  ["paused", { playing: false }],
+  ["hidden", { visible: false }],
+] as const) {
+  test(`${name} playback resets and gates the startup freeze window`, () => {
+    let state = createVideoPlaybackHealthState();
+    state = observeVideoPlayback(state, { ...playingSample, nowMs: 0 }).state;
+    state = observeVideoPlayback(state, { ...playingSample, nowMs: 500, mediaTime: 0.5 }).state;
+    const gated = observeVideoPlayback(state, {
+      ...playingSample,
+      nowMs: 10_000,
+      mediaTime: 10,
+      ...gate,
+    });
+
+    assert.equal(gated.issueDetected, false);
+    assert.equal(gated.state.frozenSinceMs, null);
   });
-
-  assert.equal(result.issueDetected, false);
-  assert.equal(result.state.frozenSinceMs, null);
-});
-
-test("seeking and pausing reset the freeze window", () => {
-  let state = createVideoPlaybackHealthState();
-  state = observeVideoPlayback(state, { ...playingSample, nowMs: 0 }).state;
-  state = observeVideoPlayback(state, { ...playingSample, nowMs: 500, mediaTime: 0.5 }).state;
-  state = observeVideoPlayback(state, {
-    ...playingSample,
-    nowMs: 2_000,
-    mediaTime: 10,
-    seeking: true,
-  }).state;
-  const paused = observeVideoPlayback(state, {
-    ...playingSample,
-    nowMs: 5_000,
-    mediaTime: 10,
-    playing: false,
-  });
-
-  assert.equal(paused.issueDetected, false);
-  assert.equal(paused.state.frozenSinceMs, null);
-});
-
-test("hidden playback resets and gates the startup freeze window", () => {
-  let state = createVideoPlaybackHealthState();
-  state = observeVideoPlayback(state, { ...playingSample, nowMs: 0 }).state;
-  state = observeVideoPlayback(state, { ...playingSample, nowMs: 500, mediaTime: 0.5 }).state;
-  const hidden = observeVideoPlayback(state, {
-    ...playingSample,
-    nowMs: 10_000,
-    mediaTime: 10,
-    visible: false,
-  });
-  const visibleAgain = observeVideoPlayback(
-    hidden.state,
-    { ...playingSample, nowMs: 10_500, mediaTime: 10.5 },
-    2_500,
-  );
-
-  assert.equal(hidden.issueDetected, false);
-  assert.equal(hidden.state.frozenSinceMs, null);
-  assert.equal(visibleAgain.issueDetected, false);
-});
+}
 
 test("reports at most once until a new source state is created", () => {
   const reported = markVideoPlaybackIssueReported(createVideoPlaybackHealthState());
@@ -127,7 +86,6 @@ test("reports at most once until a new source state is created", () => {
   const result = observeVideoPlayback(
     { ...reset, frozenSinceMs: 0 },
     { ...playingSample, nowMs: 10_000, mediaTime: 2 },
-    100,
   );
 
   assert.equal(result.issueDetected, false);

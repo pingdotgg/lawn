@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { draggable } from "@atlaskit/pragmatic-drag-and-drop/element/adapter";
 import { setCustomNativeDragPreview } from "@atlaskit/pragmatic-drag-and-drop/element/set-custom-native-drag-preview";
 import type { DragPayload } from "./payload";
-import { makeDragData } from "./payload";
 
 type UseDraggableCardArgs = {
   /** The payload describing the dragged item, attached to the drag. */
@@ -51,7 +50,7 @@ export function useDraggableCard<T extends HTMLElement>({
     const cleanupDraggable = draggable({
       element,
       canDrag: () => !pressStartedOnNoDrag,
-      getInitialData: () => makeDragData(payloadRef.current),
+      getInitialData: () => payloadRef.current,
       onGenerateDragPreview: ({ nativeSetDragImage }) => {
         setCustomNativeDragPreview({
           nativeSetDragImage,

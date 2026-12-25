@@ -1,16 +1,8 @@
 import { useState, useEffect } from "react";
 import { Link } from "@tanstack/react-router";
 import { MarketingFooter } from "@/components/MarketingFooter";
-
-function HomeNavActions({ scrolled }: { scrolled: boolean }) {
-  const startClassName = `inline-flex min-w-[76px] justify-center px-4 py-2 border-2 transition-colors ${scrolled ? "border-[#1a1a1a] hover:bg-[#1a1a1a] hover:text-[#f0f0e8]" : "border-[#f0f0e8] hover:bg-[#f0f0e8] hover:text-[#1a1a1a]"}`;
-
-  return (
-    <Link to="/sign-in" className={startClassName}>
-      Log in
-    </Link>
-  );
-}
+import { lightModeVars } from "@/components/MarketingLayout";
+import { PricingCards } from "@/components/PricingCards";
 
 export default function Homepage() {
   const [scrolled, setScrolled] = useState(false);
@@ -23,27 +15,6 @@ export default function Homepage() {
     window.addEventListener("scroll", handleScroll, { passive: true });
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
-
-  // Force light mode variables for the homepage to override the global app.css dark mode behavior
-  const lightModeVars = {
-    "--background": "#f0f0e8",
-    "--background-alt": "#1a1a1a",
-    "--surface": "#ffffff",
-    "--surface-alt": "#e8e8e0",
-    "--surface-strong": "#1a1a1a",
-    "--surface-muted": "#d8d8d0",
-    "--foreground": "#1a1a1a",
-    "--foreground-muted": "#888888",
-    "--foreground-subtle": "#aaaaaa",
-    "--foreground-inverse": "#f0f0e8",
-    "--border": "#1a1a1a",
-    "--border-subtle": "#cccccc",
-    "--accent": "#2d5a2d",
-    "--accent-hover": "#3a6a3a",
-    "--accent-light": "#7cb87c",
-    "--shadow-color": "#1a1a1a",
-    "--shadow-accent": "rgba(45,90,45,1)",
-  } as React.CSSProperties;
 
   return (
     <div
@@ -67,11 +38,16 @@ export default function Homepage() {
           </a>
           <Link
             to="/compare/frameio"
-            className={`hidden underline-offset-4 hover:underline sm:block`}
+            className="hidden underline-offset-4 hover:underline sm:block"
           >
             Compare
           </Link>
-          <HomeNavActions scrolled={scrolled} />
+          <Link
+            to="/sign-in"
+            className={`inline-flex min-w-[76px] justify-center border-2 px-4 py-2 transition-colors ${scrolled ? "border-[#1a1a1a] hover:bg-[#1a1a1a] hover:text-[#f0f0e8]" : "border-[#f0f0e8] hover:bg-[#f0f0e8] hover:text-[#1a1a1a]"}`}
+          >
+            Log in
+          </Link>
         </div>
       </nav>
 
@@ -84,7 +60,6 @@ export default function Homepage() {
         <div className="pointer-events-none absolute inset-0 bg-black/10" />
 
         <div className="relative z-10 mx-auto w-full max-w-7xl">
-          {/* Massive Title with Brutalist Depth */}
           <h1
             className="ml-[-0.5vw] text-[25vw] leading-[0.75] font-black tracking-tighter sm:text-[22vw]"
             style={{
@@ -95,7 +70,6 @@ export default function Homepage() {
           </h1>
 
           <div className="mt-20 flex flex-col gap-12 md:mt-24 lg:flex-row lg:items-end lg:justify-between">
-            {/* Highly Creative Contrast Subheadline Blocks (Stickers) */}
             <div className="flex max-w-full flex-col items-start gap-4 md:gap-6">
               <div className="max-w-full origin-bottom-left -rotate-2 border-2 border-[#1a1a1a] bg-[#f0f0e8] px-5 py-3 text-[#1a1a1a] shadow-[6px_6px_0px_0px_var(--shadow-color)] md:px-8 md:py-4 md:shadow-[8px_8px_0px_0px_var(--shadow-color)]">
                 <p className="text-2xl leading-tight font-black tracking-tight uppercase sm:text-3xl md:text-4xl md:leading-none">
@@ -337,82 +311,7 @@ export default function Homepage() {
             PRICING.
           </h2>
 
-          <div className="flex flex-col items-center justify-center gap-8 md:flex-row">
-            {/* $5 Plan */}
-            <div className="flex w-full max-w-md flex-col border-2 border-[#1a1a1a] bg-[#f0f0e8] p-8 shadow-[8px_8px_0px_0px_var(--shadow-color)] transition-all hover:translate-x-2 hover:-translate-y-2 hover:shadow-[4px_4px_0px_0px_var(--shadow-color)]">
-              <div className="mb-2 text-xl font-bold tracking-widest text-[#888] uppercase">
-                Basic
-              </div>
-              <div className="mb-4 text-6xl font-black tracking-tighter">
-                $5<span className="text-2xl text-[#888]">/mo</span>
-              </div>
-              <p className="mb-8 text-lg font-medium text-[#1a1a1a]">
-                Unlimited everything, except storage.
-              </p>
-
-              <ul className="mb-8 flex-grow space-y-4 text-lg font-bold">
-                <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> Unlimited seats
-                </li>
-                <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> Unlimited projects
-                </li>
-                <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> Unlimited clients
-                </li>
-                <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#2d5a2d]">✓</span> 100GB Storage
-                </li>
-              </ul>
-
-              <Link
-                to="/sign-up"
-                className="border-2 border-[#1a1a1a] bg-[#1a1a1a] py-4 text-center font-black text-[#f0f0e8] uppercase transition-colors hover:bg-[#2d5a2d]"
-              >
-                Get Basic
-              </Link>
-            </div>
-
-            {/* $25 Plan */}
-            <div className="flex w-full max-w-md transform flex-col border-2 border-[#1a1a1a] bg-[#1a1a1a] p-8 text-[#f0f0e8] shadow-[8px_8px_0px_0px_var(--shadow-color)] transition-all hover:translate-x-2 hover:-translate-y-6 hover:shadow-[4px_4px_0px_0px_var(--shadow-color)] md:-translate-y-4">
-              <div className="mb-2 flex items-start justify-between">
-                <div className="text-xl font-bold tracking-widest text-[#7cb87c] uppercase">
-                  Pro
-                </div>
-                <div className="-rotate-3 bg-[#2d5a2d] px-2 py-1 text-xs font-black tracking-wider uppercase">
-                  Big files
-                </div>
-              </div>
-              <div className="mb-4 text-6xl font-black tracking-tighter">
-                $25<span className="text-2xl text-[#888]">/mo</span>
-              </div>
-              <p className="mb-8 text-lg font-medium">
-                Literally the exact same thing but more space.
-              </p>
-
-              <ul className="mb-8 flex-grow space-y-4 text-lg font-bold">
-                <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> Unlimited seats
-                </li>
-                <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> Unlimited projects
-                </li>
-                <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> Unlimited clients
-                </li>
-                <li className="flex items-center gap-3">
-                  <span className="text-2xl text-[#7cb87c]">✓</span> 1TB Storage (Whoa)
-                </li>
-              </ul>
-
-              <Link
-                to="/sign-up"
-                className="border-2 border-[#f0f0e8] bg-[#f0f0e8] py-4 text-center font-black text-[#1a1a1a] uppercase transition-colors hover:bg-[#d8d8d0]"
-              >
-                Get Pro
-              </Link>
-            </div>
-          </div>
+          <PricingCards proStorage="1TB Storage (Whoa)" />
         </div>
       </section>
 
@@ -438,7 +337,6 @@ export default function Homepage() {
 
       <MarketingFooter />
 
-      {/* JSON-LD Structured Data */}
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{

@@ -71,7 +71,6 @@ import { prewarmVideo } from "./-video.data";
 import { useDashboardUploadContext } from "@/lib/dashboardUploadContext";
 import { useRegisterPaletteCommands, type PaletteCommand } from "@/lib/commandPalette";
 import { DashboardHeader } from "@/components/DashboardHeader";
-import { createRequestEpoch } from "@/lib/requestEpoch";
 import { DashboardSortControl } from "@/components/DashboardSortControl";
 import { SegmentedControl } from "@/components/SegmentedControl";
 import { ExpandableTitle } from "@/components/ExpandableTitle";
@@ -112,37 +111,18 @@ function sameVideoIds(left: readonly Id<"videos">[], right: readonly Id<"videos"
 export function selectProjectPresenceVideoIds(
   candidates: readonly ProjectPresenceCandidate[],
   viewport: { top: number; bottom: number },
-  limit = PROJECT_PRESENCE_VIDEO_LIMIT,
 ) {
-  const nearestByVideoId = new Map<Id<"videos">, ProjectPresenceCandidate & { distance: number }>();
+  const distance = ({ top, bottom }: ProjectPresenceCandidate) =>
+    Math.max(viewport.top - bottom, top - viewport.bottom, 0);
 
-  for (const candidate of candidates) {
-    if (!Number.isFinite(candidate.top) || !Number.isFinite(candidate.bottom)) continue;
-
-    const distance =
-      candidate.bottom < viewport.top
-        ? viewport.top - candidate.bottom
-        : candidate.top > viewport.bottom
-          ? candidate.top - viewport.bottom
-          : 0;
-    const previous = nearestByVideoId.get(candidate.videoId);
-    if (
-      !previous ||
-      distance < previous.distance ||
-      (distance === previous.distance && candidate.top < previous.top)
-    ) {
-      nearestByVideoId.set(candidate.videoId, { ...candidate, distance });
-    }
-  }
-
-  const selected = [...nearestByVideoId.values()]
+  const selected = [...candidates]
     .sort(
       (left, right) =>
-        left.distance - right.distance ||
+        distance(left) - distance(right) ||
         left.top - right.top ||
         String(left.videoId).localeCompare(String(right.videoId)),
     )
-    .slice(0, Math.max(0, Math.floor(limit)))
+    .slice(0, PROJECT_PRESENCE_VIDEO_LIMIT)
     .map(({ videoId }) => videoId);
 
   // Convex query arguments are value-sensitive. Keep the same selected set in
@@ -153,11 +133,9 @@ export function selectProjectPresenceVideoIds(
 function useProjectPresenceViewport(
   scopeKey: string | undefined,
   trackedVideoIds: readonly Id<"videos">[],
-  layoutKey: string,
 ) {
   const [rootElement, setRootElement] = useState<HTMLDivElement | null>(null);
   const [selection, setSelection] = useState<ProjectPresenceSelection>({ videoIds: [] });
-  const scopeKeyRef = useRef(scopeKey);
   const nodesByVideoIdRef = useRef(new Map<Id<"videos">, HTMLDivElement>());
   const videoIdsByNodeRef = useRef(new WeakMap<Element, Id<"videos">>());
   const nearbyVideoIdsRef = useRef(new Set<Id<"videos">>());
@@ -167,11 +145,10 @@ function useProjectPresenceViewport(
   const refCallbacksByVideoIdRef = useRef(new Map<Id<"videos">, RefCallback<HTMLDivElement>>());
 
   const recomputeSelection = useCallback(() => {
-    const currentScopeKey = scopeKeyRef.current;
     const root = rootElement;
     let videoIds: Id<"videos">[] = [];
 
-    if (currentScopeKey && root) {
+    if (scopeKey && root) {
       const rootBounds = root.getBoundingClientRect();
       const candidates = [...nearbyVideoIdsRef.current].flatMap((videoId) => {
         const node = nodesByVideoIdRef.current.get(videoId);
@@ -183,14 +160,14 @@ function useProjectPresenceViewport(
     }
 
     setSelection((current) =>
-      current.scopeKey === currentScopeKey && sameVideoIds(current.videoIds, videoIds)
+      current.scopeKey === scopeKey && sameVideoIds(current.videoIds, videoIds)
         ? current
-        : { scopeKey: currentScopeKey, videoIds },
+        : { scopeKey, videoIds },
     );
-  }, [rootElement]);
+  }, [rootElement, scopeKey]);
 
   const scheduleSelection = useCallback(() => {
-    if (typeof window === "undefined" || animationFrameRef.current !== null) return;
+    if (animationFrameRef.current !== null) return;
     animationFrameRef.current = window.requestAnimationFrame(() => {
       animationFrameRef.current = null;
       recomputeSelectionRef.current();
@@ -198,15 +175,14 @@ function useProjectPresenceViewport(
   }, []);
 
   useEffect(() => {
-    scopeKeyRef.current = scopeKey;
     recomputeSelectionRef.current = recomputeSelection;
     scheduleSelection();
-  }, [recomputeSelection, scheduleSelection, scopeKey]);
+  }, [recomputeSelection, scheduleSelection]);
 
   useEffect(() => {
     nearbyVideoIdsRef.current.clear();
 
-    if (!rootElement || !scopeKey || typeof IntersectionObserver === "undefined") {
+    if (!rootElement || !scopeKey) {
       scheduleSelection();
       return;
     }
@@ -252,12 +228,6 @@ function useProjectPresenceViewport(
   useEffect(() => {
     const tracked = new Set(trackedVideoIds);
 
-    for (const [videoId, node] of nodesByVideoIdRef.current) {
-      if (tracked.has(videoId)) continue;
-      observerRef.current?.unobserve(node);
-      nodesByVideoIdRef.current.delete(videoId);
-      nearbyVideoIdsRef.current.delete(videoId);
-    }
     for (const videoId of refCallbacksByVideoIdRef.current.keys()) {
       if (!tracked.has(videoId)) {
         refCallbacksByVideoIdRef.current.delete(videoId);
@@ -267,19 +237,11 @@ function useProjectPresenceViewport(
     scheduleSelection();
   }, [scheduleSelection, trackedVideoIds]);
 
-  useEffect(() => {
-    scheduleSelection();
-  }, [layoutKey, scheduleSelection]);
-
   useEffect(
     () => () => {
       if (animationFrameRef.current !== null) {
         window.cancelAnimationFrame(animationFrameRef.current);
       }
-      observerRef.current?.disconnect();
-      nodesByVideoIdRef.current.clear();
-      nearbyVideoIdsRef.current.clear();
-      refCallbacksByVideoIdRef.current.clear();
     },
     [],
   );
@@ -399,15 +361,11 @@ function VideoIntentTarget({
       }}
       {...prewarmIntentHandlers}
     >
+      {/* No onClick: its clicks bubble to the card. */}
       <button
         type="button"
         className="pointer-events-none absolute inset-0 z-20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2d5a2d]"
         aria-label={dragPayload.kind === "video" ? `Open video ${dragPayload.title}` : "Open video"}
-        onClick={(event) => {
-          event.stopPropagation();
-          if (event.shiftKey && onShiftSelect) onShiftSelect();
-          else onOpen();
-        }}
       />
       {children}
     </div>
@@ -445,9 +403,6 @@ function SelectionCheckbox({
           : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100",
         className,
       )}
-      onMouseDown={(event) => {
-        if (event.shiftKey) event.preventDefault();
-      }}
       onClick={(event) => {
         event.stopPropagation();
         onToggle(event.shiftKey);
@@ -483,22 +438,13 @@ export default function ProjectPage({
     childFolders,
     breadcrumb,
   } = useProjectData({ teamSlug, projectId, sort });
-  const presenceCandidateVideoIds = useMemo(
-    () => videos?.map((video) => video._id) ?? [],
-    [videos],
-  );
-  const presenceLayoutKey = useMemo(
-    () => `${viewMode}:${sort}:${presenceCandidateVideoIds.join(",")}`,
-    [presenceCandidateVideoIds, sort, viewMode],
-  );
+  const presenceCandidateVideoIds = useMemo(() => videos.map((video) => video._id), [videos]);
   const { presenceRootRef, getVideoPresenceRef, presenceVideoIds } = useProjectPresenceViewport(
     resolvedProjectId,
     presenceCandidateVideoIds,
-    presenceLayoutKey,
   );
-  const presenceVideoIdSet = useMemo(() => new Set(presenceVideoIds), [presenceVideoIds]);
   const thumbnailUrls = useMemo(
-    () => new Map(videos?.map((video) => [video._id, getProjectThumbnailUrl(video.thumbnailUrl)])),
+    () => new Map(videos.map((video) => [video._id, getProjectThumbnailUrl(video.thumbnailUrl)])),
     [videos],
   );
   const projectPresenceCounts = useQuery(
@@ -519,7 +465,6 @@ export default function ProjectPage({
 
   const [shareToast, setShareToast] = useState<ShareToastState | null>(null);
   const shareToastTimeoutRef = useRef<number | null>(null);
-  const shareRequestEpochRef = useRef(createRequestEpoch());
   const sharePendingRef = useRef(false);
   const [sharePending, setSharePending] = useState(false);
   const [createFolderOpen, setCreateFolderOpen] = useState(false);
@@ -544,7 +489,6 @@ export default function ProjectPage({
     });
   };
 
-  // Auto-dismiss the drop error, matching the share-toast behavior.
   useEffect(() => {
     if (!dndError) return;
     const timeout = window.setTimeout(() => setDndError(null), 3000);
@@ -565,7 +509,6 @@ export default function ProjectPage({
 
   useEffect(
     () => () => {
-      shareRequestEpochRef.current.invalidate();
       if (shareToastTimeoutRef.current !== null) {
         window.clearTimeout(shareToastTimeoutRef.current);
       }
@@ -580,13 +523,10 @@ export default function ProjectPage({
     breadcrumb === undefined ||
     shouldCanonicalize;
 
-  const handleFilesSelected = useCallback(
-    (files: File[]) => {
-      if (!resolvedProjectId) return;
-      requestUpload(files, resolvedProjectId);
-    },
-    [requestUpload, resolvedProjectId],
-  );
+  const handleFilesSelected = (files: File[]) => {
+    if (!resolvedProjectId) return;
+    requestUpload(files);
+  };
 
   const handleDeleteVideo = async (videoId: Id<"videos">) => {
     if (
@@ -637,58 +577,36 @@ export default function ProjectPage({
     }
   };
 
-  const handleDownloadVideo = useCallback(
-    async (videoId: Id<"videos">, title: string) => {
-      try {
-        const result = await getDownloadUrl({ videoId });
-        if (result?.url) {
-          triggerDownload(result.url, result.filename ?? `${title}.mp4`);
-        }
-      } catch (error) {
-        console.error("Failed to download video:", error);
-      }
-    },
-    [getDownloadUrl],
-  );
-
-  const handleUpdateWorkflowStatus = useCallback(
-    async (videoId: Id<"videos">, workflowStatus: VideoWorkflowStatus) => {
-      try {
-        await updateVideoWorkflowStatus({ videoId, workflowStatus });
-      } catch (error) {
-        console.error("Failed to update video workflow status:", error);
-      }
-    },
-    [updateVideoWorkflowStatus],
-  );
-
-  const selectedVideoIds = videos
-    ?.filter((video) => selection.selectedIds.has(video._id))
-    .map((video) => video._id);
-
-  const handleBulkMove = () => {
-    if (!videos) return;
-    setMoveVideoTargets(
-      videos
-        .filter((video) => selection.selectedIds.has(video._id))
-        .map((video) => ({
-          _id: video._id,
-          title: video.title,
-          projectId: video.projectId,
-          versionNumber: video.versionNumber,
-        })),
-    );
+  const handleDownloadVideo = async (videoId: Id<"videos">) => {
+    try {
+      const result = await getDownloadUrl({ videoId });
+      triggerDownload(result.url, result.filename);
+    } catch (error) {
+      console.error("Failed to download video:", error);
+    }
   };
 
+  const handleUpdateWorkflowStatus = async (
+    videoId: Id<"videos">,
+    workflowStatus: VideoWorkflowStatus,
+  ) => {
+    try {
+      await updateVideoWorkflowStatus({ videoId, workflowStatus });
+    } catch (error) {
+      console.error("Failed to update video workflow status:", error);
+    }
+  };
+
+  const selectedVideos = videos.filter((video) => selection.selectedIds.has(video._id));
+  const selectedVideoIds = selectedVideos.map((video) => video._id);
+
   const handleBulkStatus = async (workflowStatus: VideoWorkflowStatus) => {
-    if (!selectedVideoIds?.length) return;
     const result = await setWorkflowStatus(selectedVideoIds, workflowStatus);
     if (!result.ok) setDndError(result.error);
   };
 
   const handleBulkDelete = async () => {
-    const count = selectedVideoIds?.length ?? 0;
-    if (!selectedVideoIds || count === 0) return;
+    const count = selectedVideoIds.length;
     if (
       !confirm(
         `Delete ${count} ${count === 1 ? "video" : "videos"} and all their versions? Their comments and share links will be deleted. This can't be undone.`,
@@ -700,7 +618,7 @@ export default function ProjectPage({
     else setDndError(result.error);
   };
 
-  const showShareToast = useCallback((toast: ShareToastState, autoDismiss: boolean) => {
+  const showShareToast = (toast: ShareToastState, autoDismiss: boolean) => {
     setShareToast(toast);
     if (shareToastTimeoutRef.current !== null) {
       window.clearTimeout(shareToastTimeoutRef.current);
@@ -712,55 +630,42 @@ export default function ProjectPage({
         shareToastTimeoutRef.current = null;
       }, 2400);
     }
-  }, []);
+  };
 
-  const handleShareVideo = useCallback(
-    async (
-      video: {
-        _id: Id<"videos">;
-        title: string;
-        publicId?: string;
-        visibility: "public" | "private";
-      },
-      withTitle = false,
-    ) => {
-      if (sharePendingRef.current) return;
-      sharePendingRef.current = true;
-      setSharePending(true);
-      setShareToast(null);
-      const requestEpoch = shareRequestEpochRef.current.next();
-      const publicWatchPath =
-        video.visibility === "public" && video.publicId ? watchPath(video.publicId) : null;
-      const path = publicWatchPath ?? videoPath(resolvedTeamSlug, projectId, video._id);
-      const origin = typeof window !== "undefined" ? window.location.origin : "";
-      const url = `${origin}${path}`;
-      const text = withTitle ? formatLinkWithTitle(video.title, url) : url;
-
-      try {
-        const copied = await copyTextToClipboard(text);
-        if (!shareRequestEpochRef.current.isCurrent(requestEpoch)) return;
-        sharePendingRef.current = false;
-        setSharePending(false);
-        if (!copied) {
-          showShareToast({ tone: "error", message: "Could not copy link", url }, false);
-          return;
-        }
-        showShareToast(
-          {
-            tone: "success",
-            message: `${publicWatchPath ? "Share link" : "Private dashboard link"} copied${withTitle ? " with title" : ""}`,
-          },
-          true,
-        );
-      } catch {
-        if (!shareRequestEpochRef.current.isCurrent(requestEpoch)) return;
-        sharePendingRef.current = false;
-        setSharePending(false);
-        showShareToast({ tone: "error", message: "Could not copy link", url }, false);
-      }
+  const handleShareVideo = async (
+    video: {
+      _id: Id<"videos">;
+      title: string;
+      publicId?: string;
+      visibility: "public" | "private";
     },
-    [projectId, resolvedTeamSlug, showShareToast],
-  );
+    withTitle = false,
+  ) => {
+    if (sharePendingRef.current) return;
+    sharePendingRef.current = true;
+    setSharePending(true);
+    setShareToast(null);
+    const publicWatchPath =
+      video.visibility === "public" && video.publicId ? watchPath(video.publicId) : null;
+    const path = publicWatchPath ?? videoPath(resolvedTeamSlug, projectId, video._id);
+    const url = `${window.location.origin}${path}`;
+    const text = withTitle ? formatLinkWithTitle(video.title, url) : url;
+
+    const copied = await copyTextToClipboard(text);
+    sharePendingRef.current = false;
+    setSharePending(false);
+    if (!copied) {
+      showShareToast({ tone: "error", message: "Could not copy link", url }, false);
+      return;
+    }
+    showShareToast(
+      {
+        tone: "success",
+        message: `${publicWatchPath ? "Share link" : "Private dashboard link"} copied${withTitle ? " with title" : ""}`,
+      },
+      true,
+    );
+  };
 
   const paletteCanCreateFolder = Boolean(project) && project?.role !== "viewer";
   const paletteCommands = useMemo<PaletteCommand[]>(
@@ -780,7 +685,6 @@ export default function ProjectPage({
   );
   useRegisterPaletteCommands(paletteCommands);
 
-  // Not found state
   if (context === null || project === null) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -794,17 +698,92 @@ export default function ProjectPage({
   // Every bulk action needs at least member access; viewers get no selection UI.
   const canSelect = canUpload;
   const selectionActive = canSelect && selection.selectedIds.size > 0;
-  const activeProjectId = project?._id ?? resolvedProjectId ?? projectId;
   const hasChildFolders = (childFolders?.length ?? 0) > 0;
-  const hasVideos = (videos?.length ?? 0) > 0;
+  const hasVideos = videos.length > 0;
   const showEmptyDropzone = !isLoadingData && !videosSortPending && !hasVideos && !hasChildFolders;
-  const breadcrumbSegments =
-    breadcrumb ??
-    (project ? [{ _id: activeProjectId, name: project.name }] : [{ _id: projectId, name: " " }]);
+  const breadcrumbSegments = breadcrumb ?? [{ _id: projectId, name: project?.name ?? " " }];
+
+  // A plain function, not a component: a component defined here would remount open menus.
+  const renderVideoActions = (video: (typeof videos)[number], triggerClassName: string) => {
+    const canDownload =
+      Boolean(video.s3Key) && video.status !== "failed" && video.status !== "uploading";
+
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className={cn(
+              "inline-flex h-8 w-8 cursor-pointer items-center justify-center",
+              triggerClassName,
+            )}
+            aria-label={`Open actions for ${video.title}`}
+          >
+            <MoreVertical className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {canDownload && (
+            <DropdownMenuItem
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleDownloadVideo(video._id);
+              }}
+            >
+              <Download className="mr-2 h-4 w-4" />
+              Download
+            </DropdownMenuItem>
+          )}
+          <DropdownMenuItem
+            disabled={sharePending}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleShareVideo(video);
+            }}
+          >
+            <LinkIcon className="mr-2 h-4 w-4" />
+            Share
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={sharePending}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleShareVideo(video, true);
+            }}
+          >
+            <ClipboardType className="mr-2 h-4 w-4" />
+            Copy link with title
+          </DropdownMenuItem>
+          {canUpload && (
+            <DropdownMenuItem
+              onClick={(e) => {
+                e.stopPropagation();
+                setMoveVideoTargets([video]);
+              }}
+            >
+              <FolderInput className="mr-2 h-4 w-4" />
+              Move all versions
+            </DropdownMenuItem>
+          )}
+          {canDeleteVideo && (
+            <DropdownMenuItem
+              className="text-[#dc2626] focus:text-[#dc2626]"
+              onClick={(e) => {
+                e.stopPropagation();
+                void handleDeleteVideo(video._id);
+              }}
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
+              Delete video
+            </DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  };
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header */}
       <DashboardHeader
         paths={[
           {
@@ -815,7 +794,6 @@ export default function ProjectPage({
             // to top level — canDrop rejects them).
             drop: teamId
               ? {
-                  teamId,
                   targetProjectId: undefined,
                   disabled: !canUpload,
                   onDropMove: (payload) => handleDropMove(payload, undefined),
@@ -830,14 +808,11 @@ export default function ProjectPage({
                   href: projectPath(resolvedTeamSlug, segment._id),
                   // Drop an item onto an ancestor crumb to move it "up" into
                   // that folder.
-                  drop: teamId
-                    ? {
-                        teamId,
-                        targetProjectId: segment._id,
-                        disabled: !canUpload,
-                        onDropMove: (payload: DragPayload) => handleDropMove(payload, segment._id),
-                      }
-                    : undefined,
+                  drop: {
+                    targetProjectId: segment._id,
+                    disabled: !canUpload,
+                    onDropMove: (payload: DragPayload) => handleDropMove(payload, segment._id),
+                  },
                 },
           ),
         ]}
@@ -870,7 +845,6 @@ export default function ProjectPage({
         </div>
       </DashboardHeader>
 
-      {/* Content */}
       <div ref={presenceRootRef} className="relative flex-1 overflow-auto">
         {videosSortPending && (
           <div
@@ -902,16 +876,11 @@ export default function ProjectPage({
                   onOpen={() => navigate({ to: projectPath(resolvedTeamSlug, child._id) })}
                   onDelete={canUpload ? handleDeleteFolder : undefined}
                   onMove={canUpload ? (p) => setMoveTarget(p) : undefined}
-                  dnd={
-                    teamId
-                      ? {
-                          teamId,
-                          currentParentId: resolvedProjectId,
-                          disabled: !canUpload,
-                          onDropMove: handleDropMove,
-                        }
-                      : undefined
-                  }
+                  dnd={{
+                    currentParentId: resolvedProjectId,
+                    disabled: !canUpload,
+                    onDropMove: handleDropMove,
+                  }}
                 />
               ))}
             </div>
@@ -934,14 +903,10 @@ export default function ProjectPage({
             )}
           >
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5">
-              {videos?.map((video, index) => {
+              {videos.map((video, index) => {
                 const thumbnailSrc = thumbnailUrls.get(video._id);
                 const shouldEagerLoadThumbnail = index < EAGER_THUMBNAIL_COUNT;
-                const canDownload =
-                  Boolean(video.s3Key) && video.status !== "failed" && video.status !== "uploading";
-                const watchingCount = presenceVideoIdSet.has(video._id)
-                  ? projectPresenceCounts?.counts?.[video._id]
-                  : undefined;
+                const watchingCount = projectPresenceCounts?.counts?.[video._id];
                 const isVersionStack = video.versionNumber > 1;
                 const isSelected = selection.selectedIds.has(video._id);
 
@@ -950,21 +915,20 @@ export default function ProjectPage({
                     key={video._id}
                     className="group flex cursor-pointer flex-col"
                     teamSlug={resolvedTeamSlug}
-                    projectId={activeProjectId}
+                    projectId={projectId}
                     videoId={video._id}
                     muxPlaybackId={video.muxPlaybackId}
                     presenceRef={getVideoPresenceRef(video._id)}
-                    dragDisabled={!canUpload || !teamId || !resolvedProjectId}
+                    dragDisabled={!canUpload}
                     dragPayload={{
                       kind: "video",
                       videoId: video._id,
-                      sourceProjectId: resolvedProjectId as Id<"projects">,
-                      teamId: teamId as Id<"teams">,
+                      sourceProjectId: resolvedProjectId,
                       title: video.title,
                     }}
                     onOpen={() =>
                       navigate({
-                        to: videoPath(resolvedTeamSlug, activeProjectId, video._id),
+                        to: videoPath(resolvedTeamSlug, projectId, video._id),
                       })
                     }
                     onShiftSelect={canSelect ? () => selection.toggle(video._id, true) : undefined}
@@ -999,10 +963,7 @@ export default function ProjectPage({
                         </div>
                       )}
                       {isVersionStack && (
-                        <Badge
-                          variant="default"
-                          className="absolute top-2 left-2 z-10 px-1.5 py-0 text-[10px] text-[#f0f0e8]"
-                        >
+                        <Badge className="absolute top-2 left-2 z-10 px-1.5 py-0 text-[10px] text-[#f0f0e8]">
                           Version {video.versionNumber}
                         </Badge>
                       )}
@@ -1026,80 +987,7 @@ export default function ProjectPage({
                       )}
                       {/* Hover menu */}
                       <div className="absolute top-2 right-2">
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center bg-black/60 text-white hover:bg-black/80"
-                              aria-label={`Open actions for ${video.title}`}
-                            >
-                              <MoreVertical className="h-4 w-4" aria-hidden="true" />
-                            </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            {canDownload && (
-                              <DropdownMenuItem
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleDownloadVideo(video._id, video.title);
-                                }}
-                              >
-                                <Download className="mr-2 h-4 w-4" />
-                                Download
-                              </DropdownMenuItem>
-                            )}
-                            <DropdownMenuItem
-                              disabled={sharePending}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleShareVideo(video);
-                              }}
-                            >
-                              <LinkIcon className="mr-2 h-4 w-4" />
-                              Share
-                            </DropdownMenuItem>
-                            <DropdownMenuItem
-                              disabled={sharePending}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleShareVideo(video, true);
-                              }}
-                            >
-                              <ClipboardType className="mr-2 h-4 w-4" />
-                              Copy link with title
-                            </DropdownMenuItem>
-                            {canUpload && (
-                              <DropdownMenuItem
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setMoveVideoTargets([
-                                    {
-                                      _id: video._id,
-                                      title: video.title,
-                                      projectId: activeProjectId,
-                                      versionNumber: video.versionNumber,
-                                    },
-                                  ]);
-                                }}
-                              >
-                                <FolderInput className="mr-2 h-4 w-4" />
-                                Move all versions
-                              </DropdownMenuItem>
-                            )}
-                            {canDeleteVideo && (
-                              <DropdownMenuItem
-                                className="text-[#dc2626] focus:text-[#dc2626]"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  void handleDeleteVideo(video._id);
-                                }}
-                              >
-                                <Trash2 className="mr-2 h-4 w-4" />
-                                Delete video
-                              </DropdownMenuItem>
-                            )}
-                          </DropdownMenuContent>
-                        </DropdownMenu>
+                        {renderVideoActions(video, "bg-black/60 text-white hover:bg-black/80")}
                       </div>
                     </div>
                     <div className="mt-2.5">
@@ -1147,14 +1035,10 @@ export default function ProjectPage({
               isLoadingData ? "opacity-0" : "opacity-100",
             )}
           >
-            {videos?.map((video, index) => {
+            {videos.map((video, index) => {
               const thumbnailSrc = thumbnailUrls.get(video._id);
               const shouldEagerLoadThumbnail = index < EAGER_THUMBNAIL_COUNT;
-              const canDownload =
-                Boolean(video.s3Key) && video.status !== "failed" && video.status !== "uploading";
-              const watchingCount = presenceVideoIdSet.has(video._id)
-                ? projectPresenceCounts?.counts?.[video._id]
-                : undefined;
+              const watchingCount = projectPresenceCounts?.counts?.[video._id];
               const isVersionStack = video.versionNumber > 1;
               const isSelected = selection.selectedIds.has(video._id);
 
@@ -1163,21 +1047,20 @@ export default function ProjectPage({
                   key={video._id}
                   className="group flex cursor-pointer items-center gap-5 px-6 py-3 transition-colors hover:bg-[#e8e8e0]"
                   teamSlug={resolvedTeamSlug}
-                  projectId={activeProjectId}
+                  projectId={projectId}
                   videoId={video._id}
                   muxPlaybackId={video.muxPlaybackId}
                   presenceRef={getVideoPresenceRef(video._id)}
-                  dragDisabled={!canUpload || !teamId || !resolvedProjectId}
+                  dragDisabled={!canUpload}
                   dragPayload={{
                     kind: "video",
                     videoId: video._id,
-                    sourceProjectId: resolvedProjectId as Id<"projects">,
-                    teamId: teamId as Id<"teams">,
+                    sourceProjectId: resolvedProjectId,
                     title: video.title,
                   }}
                   onOpen={() =>
                     navigate({
-                      to: videoPath(resolvedTeamSlug, activeProjectId, video._id),
+                      to: videoPath(resolvedTeamSlug, projectId, video._id),
                     })
                   }
                   onShiftSelect={canSelect ? () => selection.toggle(video._id, true) : undefined}
@@ -1222,10 +1105,7 @@ export default function ProjectPage({
                       </div>
                     )}
                     {isVersionStack && (
-                      <Badge
-                        variant="default"
-                        className="absolute top-1 left-1 z-10 px-1 py-0 text-[9px] text-[#f0f0e8]"
-                      >
+                      <Badge className="absolute top-1 left-1 z-10 px-1 py-0 text-[9px] text-[#f0f0e8]">
                         Version {video.versionNumber}
                       </Badge>
                     )}
@@ -1240,7 +1120,6 @@ export default function ProjectPage({
                     )}
                   </div>
 
-                  {/* Info */}
                   <div className="min-w-0 flex-1">
                     <ExpandableTitle title={video.title} className="font-black text-[#1a1a1a]" />
                     <div className="mt-1 flex items-center gap-3">
@@ -1268,89 +1147,11 @@ export default function ProjectPage({
                       <span className="font-mono text-xs text-[#888]">
                         {formatRelativeTime(video._creationTime)}
                       </span>
-                      {video.uploaderName && (
-                        <span className="text-xs text-[#888]">{video.uploaderName}</span>
-                      )}
+                      <span className="text-xs text-[#888]">{video.uploaderName}</span>
                     </div>
                   </div>
 
-                  {/* Actions */}
-                  <div>
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
-                        <button
-                          type="button"
-                          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center text-[#888] hover:text-[#1a1a1a]"
-                          aria-label={`Open actions for ${video.title}`}
-                        >
-                          <MoreVertical className="h-4 w-4" aria-hidden="true" />
-                        </button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end">
-                        {canDownload && (
-                          <DropdownMenuItem
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleDownloadVideo(video._id, video.title);
-                            }}
-                          >
-                            <Download className="mr-2 h-4 w-4" />
-                            Download
-                          </DropdownMenuItem>
-                        )}
-                        <DropdownMenuItem
-                          disabled={sharePending}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleShareVideo(video);
-                          }}
-                        >
-                          <LinkIcon className="mr-2 h-4 w-4" />
-                          Share
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          disabled={sharePending}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleShareVideo(video, true);
-                          }}
-                        >
-                          <ClipboardType className="mr-2 h-4 w-4" />
-                          Copy link with title
-                        </DropdownMenuItem>
-                        {canUpload && (
-                          <DropdownMenuItem
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setMoveVideoTargets([
-                                {
-                                  _id: video._id,
-                                  title: video.title,
-                                  projectId: activeProjectId,
-                                  versionNumber: video.versionNumber,
-                                },
-                              ]);
-                            }}
-                          >
-                            <FolderInput className="mr-2 h-4 w-4" />
-                            Move all versions
-                          </DropdownMenuItem>
-                        )}
-                        {canDeleteVideo && (
-                          <DropdownMenuItem
-                            className="text-[#dc2626] focus:text-[#dc2626]"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleDeleteVideo(video._id);
-                            }}
-                          >
-                            <Trash2 className="mr-2 h-4 w-4" />
-                            Delete video
-                          </DropdownMenuItem>
-                        )}
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
+                  <div>{renderVideoActions(video, "text-[#888] hover:text-[#1a1a1a]")}</div>
                 </VideoIntentTarget>
               );
             })}
@@ -1468,8 +1269,8 @@ export default function ProjectPage({
       {selectionActive && (
         <VideoSelectionBar
           count={selection.selectedIds.size}
-          onMove={canUpload ? handleBulkMove : undefined}
-          onSetStatus={canUpload ? (status) => void handleBulkStatus(status) : undefined}
+          onMove={() => setMoveVideoTargets(selectedVideos)}
+          onSetStatus={(status) => void handleBulkStatus(status)}
           onDelete={canDeleteVideo ? () => void handleBulkDelete() : undefined}
           onClear={selection.clear}
         />

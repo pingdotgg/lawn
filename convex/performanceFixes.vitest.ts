@@ -1,43 +1,14 @@
-/// <reference types="vite/client" />
-
-import { convexTest } from "convex-test";
 import { expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
-import schema from "./schema";
-
-const modules = import.meta.glob("./**/*.ts");
+import { createTest, insertVideo, seedTeam } from "./test.setup";
 
 test("video pages remain accessible and expose capped comment counts", async () => {
-  const t = convexTest(schema, modules);
-  const seeded = await t.run(async (ctx) => {
-    const teamId = await ctx.db.insert("teams", {
-      name: "Garden",
-      slug: "garden",
-      ownerClerkId: "owner",
-      plan: "basic",
-    });
-    await ctx.db.insert("teamMembers", {
-      teamId,
-      userClerkId: "owner",
-      userEmail: "owner@example.com",
-      userName: "Owner",
-      role: "owner",
-    });
-    const projectId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
+  const t = createTest();
+  const { projectId, videoIds, newestVideoId } = await t.run(async (ctx) => {
+    const { projectId } = await seedTeam(ctx);
     const videoIds = [];
     for (let index = 0; index < 45; index += 1) {
-      videoIds.push(
-        await ctx.db.insert("videos", {
-          projectId,
-          uploadedByClerkId: "owner",
-          uploaderName: "Owner",
-          title: `Video ${index}`,
-          visibility: "public",
-          publicId: `video-${index}`,
-          status: "ready",
-          workflowStatus: "review",
-        }),
-      );
+      videoIds.push(await insertVideo(ctx, projectId, { publicId: `video-${index}` }));
     }
     const newestVideoId = videoIds.at(-1)!;
     for (let index = 0; index < 201; index += 1) {
@@ -55,11 +26,11 @@ test("video pages remain accessible and expose capped comment counts", async () 
 
   const authed = t.withIdentity({ subject: "owner" });
   const first = await authed.query(api.videos.list, {
-    projectId: seeded.projectId,
+    projectId,
     paginationOpts: { cursor: null, numItems: 40 },
   });
   const second = await authed.query(api.videos.list, {
-    projectId: seeded.projectId,
+    projectId,
     paginationOpts: { cursor: first.continueCursor, numItems: 40 },
   });
 
@@ -68,55 +39,31 @@ test("video pages remain accessible and expose capped comment counts", async () 
   expect(second.page).toHaveLength(5);
   expect(second.isDone).toBe(true);
   expect(new Set([...first.page, ...second.page].map((video) => video._id))).toEqual(
-    new Set(seeded.videoIds),
+    new Set(videoIds),
   );
-  expect(first.page.find((video) => video._id === seeded.newestVideoId)).toMatchObject({
+  expect(first.page.find((video) => video._id === newestVideoId)).toMatchObject({
     commentCount: 200,
     commentCountIsCapped: true,
   });
 });
 
 test("folder count responses identify capped values", async () => {
-  const t = convexTest(schema, modules);
-  const seeded = await t.run(async (ctx) => {
-    const teamId = await ctx.db.insert("teams", {
-      name: "Garden",
-      slug: "garden",
-      ownerClerkId: "owner",
-      plan: "basic",
-    });
-    await ctx.db.insert("teamMembers", {
-      teamId,
-      userClerkId: "owner",
-      userEmail: "owner@example.com",
-      userName: "Owner",
-      role: "owner",
-    });
-    const projectId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
+  const t = createTest();
+  const { teamId, projectId } = await t.run(async (ctx) => {
+    const { teamId, projectId } = await seedTeam(ctx);
     for (let index = 0; index < 101; index += 1) {
       await ctx.db.insert("projects", {
         teamId,
         name: `Folder ${index}`,
         parentId: projectId,
       });
-      await ctx.db.insert("videos", {
-        projectId,
-        uploadedByClerkId: "owner",
-        uploaderName: "Owner",
-        title: `Video ${index}`,
-        visibility: "public",
-        publicId: `count-video-${index}`,
-        status: "ready",
-        workflowStatus: "review",
-      });
+      await insertVideo(ctx, projectId, { publicId: `count-video-${index}` });
     }
     return { teamId, projectId };
   });
 
-  const projects = await t
-    .withIdentity({ subject: "owner" })
-    .query(api.projects.list, { teamId: seeded.teamId });
-  expect(projects.find((project) => project._id === seeded.projectId)).toMatchObject({
+  const projects = await t.withIdentity({ subject: "owner" }).query(api.projects.list, { teamId });
+  expect(projects.find((project) => project._id === projectId)).toMatchObject({
     videoCount: 100,
     videoCountIsCapped: true,
     subfolderCount: 100,
@@ -125,80 +72,40 @@ test("folder count responses identify capped values", async () => {
 });
 
 test("stale upload selection includes legacy rows without activity timestamps", async () => {
-  const t = convexTest(schema, modules);
-  const seeded = await t.run(async (ctx) => {
-    const teamId = await ctx.db.insert("teams", {
-      name: "Garden",
-      slug: "garden",
-      ownerClerkId: "owner",
-      plan: "basic",
-    });
-    const projectId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
-    const legacyVideoId = await ctx.db.insert("videos", {
-      projectId,
-      uploadedByClerkId: "owner",
-      uploaderName: "Owner",
-      title: "Legacy upload",
-      visibility: "public",
-      publicId: "legacy-upload",
-      status: "uploading",
-      workflowStatus: "review",
-    });
-    const datedVideoId = await ctx.db.insert("videos", {
-      projectId,
-      uploadedByClerkId: "owner",
-      uploaderName: "Owner",
-      title: "Dated upload",
-      visibility: "public",
-      publicId: "dated-upload",
-      status: "uploading",
-      workflowStatus: "review",
-      uploadUpdatedAt: 1,
-    });
-    return { legacyVideoId, datedVideoId };
+  const t = createTest();
+  const videoIds = await t.run(async (ctx) => {
+    const { projectId } = await seedTeam(ctx);
+    return [
+      await insertVideo(ctx, projectId, { publicId: "legacy", status: "uploading" }),
+      await insertVideo(ctx, projectId, {
+        publicId: "dated",
+        status: "uploading",
+        uploadUpdatedAt: 1,
+      }),
+    ];
   });
 
   const candidates = await t.query(internal.videos.listStaleUploadCandidates, {
     cutoff: Date.now() + 1_000,
     limit: 2,
   });
-  expect(new Set(candidates.map((candidate) => candidate.videoId))).toEqual(
-    new Set([seeded.legacyVideoId, seeded.datedVideoId]),
-  );
+  expect(new Set(candidates.map((candidate) => candidate.videoId))).toEqual(new Set(videoIds));
 });
 
 test("asset-less Mux rows rotate so valid candidates cannot remain blocked", async () => {
-  const t = convexTest(schema, modules);
+  const t = createTest();
   const validVideoId = await t.run(async (ctx) => {
-    const teamId = await ctx.db.insert("teams", {
-      name: "Garden",
-      slug: "garden",
-      ownerClerkId: "owner",
-      plan: "basic",
-    });
-    const projectId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
+    const { projectId } = await seedTeam(ctx);
     for (let index = 0; index < 30; index += 1) {
-      await ctx.db.insert("videos", {
-        projectId,
-        uploadedByClerkId: "owner",
-        uploaderName: "Owner",
-        title: `Interrupted ${index}`,
-        visibility: "public",
+      await insertVideo(ctx, projectId, {
         publicId: `interrupted-${index}`,
         status: "processing",
-        workflowStatus: "review",
         muxLastPolledAt: 0,
       });
     }
-    return await ctx.db.insert("videos", {
-      projectId,
-      uploadedByClerkId: "owner",
-      uploaderName: "Owner",
-      title: "Valid asset",
-      visibility: "public",
+    return await insertVideo(ctx, projectId, {
       publicId: "valid-asset",
       status: "processing",
-      workflowStatus: "review",
       muxAssetId: "mux-valid",
       muxLastPolledAt: 1,
     });

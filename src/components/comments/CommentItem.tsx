@@ -1,8 +1,6 @@
-"use client";
-
 import { useMutation } from "convex/react";
 import { api } from "../../../convex/_generated/api";
-import { Id } from "../../../convex/_generated/dataModel";
+import { Doc } from "../../../convex/_generated/dataModel";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -18,20 +16,8 @@ import { useState } from "react";
 import { CommentInput } from "./CommentInput";
 import { CommentText } from "./CommentText";
 
-interface Comment {
-  _id: Id<"comments">;
-  videoId: Id<"videos">;
-  text: string;
-  timestampSeconds: number;
-  parentId?: Id<"comments">;
-  resolved: boolean;
-  userName: string;
-  userAvatarUrl?: string;
-  _creationTime: number;
-}
-
 interface CommentItemProps {
-  comment: Comment;
+  comment: Doc<"comments">;
   onTimestampClick: (seconds: number) => void;
   isHighlighted?: boolean;
   isReply?: boolean;

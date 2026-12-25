@@ -48,10 +48,7 @@ export function TeamSwitcher() {
             <DropdownMenuItem
               key={team._id}
               className="gap-2"
-              onSelect={() => {
-                writeLastTeamSlug(team.slug);
-                navigate({ to: teamHomePath(team.slug) });
-              }}
+              onSelect={() => navigate({ to: teamHomePath(team.slug) })}
             >
               <span className="min-w-0 flex-1 truncate">{team.name}</span>
               {team._id === currentTeam?._id && (

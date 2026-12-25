@@ -1,5 +1,3 @@
-"use client";
-
 import { useState } from "react";
 import { useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
@@ -65,8 +63,7 @@ export function MemberInvite({ teamId, open, onOpenChange }: MemberInviteProps) 
         email: email.trim(),
         role,
       });
-      const baseUrl = typeof window !== "undefined" ? window.location.origin : "";
-      setInviteLink(`${baseUrl}/invite/${token}`);
+      setInviteLink(`${window.location.origin}/invite/${token}`);
       setEmail("");
     } catch (error) {
       if (error instanceof ConvexError && typeof error.data === "string") {
@@ -81,11 +78,9 @@ export function MemberInvite({ teamId, open, onOpenChange }: MemberInviteProps) 
   };
 
   const handleCopyLink = () => {
-    if (inviteLink) {
-      navigator.clipboard.writeText(inviteLink);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
+    navigator.clipboard.writeText(inviteLink);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
   };
 
   const handleRemoveMember = async (memberId: Id<"teamMembers">) => {

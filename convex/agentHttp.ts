@@ -2,7 +2,7 @@ import { MINUTE, RateLimiter } from "@convex-dev/rate-limiter";
 import { z } from "zod";
 import { components, internal } from "./_generated/api";
 import { httpAction, type ActionCtx } from "./_generated/server";
-import { runAgentCommand, type Agent } from "./agentCommands";
+import { NOT_CONFIGURED_MESSAGE, runAgentCommand, type Agent } from "./agentCommands";
 import { configuredSiteOrigin } from "./deployment";
 import { generateSecret, hashSecret, SECRET_PATTERN } from "./security";
 
@@ -30,19 +30,12 @@ export const agentRateLimiter = new RateLimiter(components.rateLimiter, {
   oauthToken: { kind: "fixed window", rate: 6000, period: MINUTE, shards: 8 },
 });
 
-type AnonymousEndpoint =
-  | "agentLogin"
-  | "agentPoll"
-  | "oauthRegister"
-  | "oauthAuthorize"
-  | "oauthToken";
+type AnonymousEndpoint = keyof NonNullable<typeof agentRateLimiter.limits>;
 
 /** False when the endpoint is over its limit. */
 export async function withinRateLimit(ctx: ActionCtx, name: AnonymousEndpoint) {
   return (await agentRateLimiter.limit(ctx, name)).ok;
 }
-
-const NOT_CONFIGURED = "Agent access is not set up on this deployment yet.";
 
 export const noStore = { "cache-control": "no-store" };
 
@@ -116,7 +109,7 @@ export const login = httpAction(async (ctx, request) => {
   if (!(await withinRateLimit(ctx, "agentLogin"))) return tooManyRequests();
   // Without a site URL there is no approval page to send the person to.
   const site = configuredSiteOrigin();
-  if (!site) return errorResponse(503, NOT_CONFIGURED);
+  if (!site) return errorResponse(503, NOT_CONFIGURED_MESSAGE);
 
   const input = loginInput.safeParse(await readJson(request));
   if (!input.success) return errorResponse(400, "Invalid login request.");

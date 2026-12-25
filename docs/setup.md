@@ -37,12 +37,11 @@ bun run lint
 ## Environment variables
 
 Copy `.env.example` to `.env.local` and fill it in — it lists every variable,
-grouped by section (convex, clerk, stripe, mux, storage, autumn, chunkify).
+grouped by section (convex, clerk, stripe, mux, storage).
 
-- Root `.env.example` — local dev env (client `VITE_*` vars + secrets that
-  `bun run dev` seeds into the local Convex deployment).
-- `convex/.env.example` — the Convex **deployment** env vars to set in the
-  dashboard or via `npx convex env set` for cloud/prod.
+For a cloud deployment, set the Stripe, Mux and storage values in the Convex
+dashboard or via `npx convex env set`, plus `CLERK_JWT_ISSUER_DOMAIN`, which is
+only derived automatically for local dev.
 
 Stripe webhook endpoint (for the Convex Stripe component):
 

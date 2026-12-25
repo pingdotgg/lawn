@@ -7,12 +7,13 @@ import { VideoPlayer, type VideoPlayerHandle } from "@/components/video-player/V
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { CardContent } from "@/components/ui/card";
+import { StatusCard } from "@/components/StatusCard";
 import { triggerDownload } from "@/lib/download";
-import { formatDuration, formatTimestamp, formatRelativeTime } from "@/lib/utils";
+import { formatDuration, formatTimestamp } from "@/lib/utils";
 import { useVideoPresence } from "@/lib/useVideoPresence";
 import { VideoWatchers } from "@/components/presence/VideoWatchers";
-import { CommentText } from "@/components/comments/CommentText";
+import { PublicCommentThreads } from "@/components/comments/PublicCommentThreads";
 import { Lock, Video, AlertCircle, MessageSquare, Clock, Download } from "lucide-react";
 import {
   prefetchHlsRuntime,
@@ -254,26 +255,10 @@ export default function SharePage() {
     };
   }, [activePlaybackRequest, getPlaybackSession, grantToken]);
 
-  const flattenedComments = useMemo(() => {
-    if (!comments) return [] as Array<{ _id: string; timestampSeconds: number; resolved: boolean }>;
-
-    const markers: Array<{ _id: string; timestampSeconds: number; resolved: boolean }> = [];
-    for (const comment of comments) {
-      markers.push({
-        _id: comment._id,
-        timestampSeconds: comment.timestampSeconds,
-        resolved: comment.resolved,
-      });
-      for (const reply of comment.replies) {
-        markers.push({
-          _id: reply._id,
-          timestampSeconds: reply.timestampSeconds,
-          resolved: reply.resolved,
-        });
-      }
-    }
-    return markers;
-  }, [comments]);
+  const flattenedComments = useMemo(
+    () => (comments ?? []).flatMap((comment) => [comment, ...comment.replies]),
+    [comments],
+  );
 
   const handleSubmitComment = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -329,110 +314,85 @@ export default function SharePage() {
 
   if (shareInfo.status === "missing" || shareInfo.status === "expired") {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f0f0e8] p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border-2 border-[#dc2626] bg-[#dc2626]/10">
-              <AlertCircle className="h-6 w-6 text-[#dc2626]" />
-            </div>
-            <CardTitle>Link expired or invalid</CardTitle>
-            <CardDescription>
-              This share link is no longer valid. Please ask the video owner for a new link.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Link to="/" preload="intent" className="block">
-              <Button variant="outline" className="w-full">
-                Go to lawn
-              </Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
+      <StatusCard
+        icon={<AlertCircle className="h-6 w-6 text-[#dc2626]" />}
+        tone="error"
+        title="Link expired or invalid"
+        description="This share link is no longer valid. Please ask the video owner for a new link."
+      >
+        <CardContent>
+          <Link to="/" preload="intent" className="block">
+            <Button variant="outline" className="w-full">
+              Go to lawn
+            </Button>
+          </Link>
+        </CardContent>
+      </StatusCard>
     );
   }
 
   if (shareInfo.status === "requiresPassword" && !grantToken) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f0f0e8] p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border-2 border-[#1a1a1a] bg-[#e8e8e0]">
-              <Lock className="h-6 w-6 text-[#888]" />
-            </div>
-            <CardTitle>Password required</CardTitle>
-            <CardDescription>
-              This video is password protected. Enter the password to view.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <form
-              onSubmit={async (event) => {
-                event.preventDefault();
-                await acquireGrant(passwordInput);
-              }}
-              className="space-y-4"
-            >
-              <Input
-                type="password"
-                placeholder="Enter password"
-                value={passwordInput}
-                onChange={(event) => setPasswordInput(event.target.value)}
-                autoFocus
-              />
-              {passwordError && <p className="text-sm text-[#dc2626]">Incorrect password</p>}
-              <Button
-                type="submit"
-                className="w-full"
-                disabled={!passwordInput || isRequestingGrant}
-              >
-                {isRequestingGrant ? "Verifying..." : "View video"}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
+      <StatusCard
+        icon={<Lock className="h-6 w-6 text-[#888]" />}
+        tone="neutral"
+        title="Password required"
+        description="This video is password protected. Enter the password to view."
+      >
+        <CardContent>
+          <form
+            onSubmit={async (event) => {
+              event.preventDefault();
+              await acquireGrant(passwordInput);
+            }}
+            className="space-y-4"
+          >
+            <Input
+              type="password"
+              placeholder="Enter password"
+              value={passwordInput}
+              onChange={(event) => setPasswordInput(event.target.value)}
+              autoFocus
+            />
+            {passwordError && <p className="text-sm text-[#dc2626]">Incorrect password</p>}
+            <Button type="submit" className="w-full" disabled={!passwordInput || isRequestingGrant}>
+              {isRequestingGrant ? "Verifying..." : "View video"}
+            </Button>
+          </form>
+        </CardContent>
+      </StatusCard>
     );
   }
 
   if (shareInfo.status === "ok" && !grantToken && activeGrantError) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f0f0e8] p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border-2 border-[#dc2626] bg-[#dc2626]/10">
-              <AlertCircle className="h-6 w-6 text-[#dc2626]" />
-            </div>
-            <CardTitle>Couldn&apos;t open shared video</CardTitle>
-            <CardDescription>{activeGrantError}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <Button
-              className="w-full"
-              disabled={isRequestingGrant}
-              onClick={() => void acquireGrant()}
-            >
-              {isRequestingGrant ? "Retrying..." : "Try again"}
-            </Button>
-          </CardContent>
-        </Card>
-      </div>
+      <StatusCard
+        icon={<AlertCircle className="h-6 w-6 text-[#dc2626]" />}
+        tone="error"
+        title="Couldn't open shared video"
+        description={activeGrantError}
+      >
+        <CardContent>
+          <Button
+            className="w-full"
+            disabled={isRequestingGrant}
+            onClick={() => void acquireGrant()}
+          >
+            {isRequestingGrant ? "Retrying..." : "Try again"}
+          </Button>
+        </CardContent>
+      </StatusCard>
     );
   }
 
   if (!videoData?.video) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f0f0e8] p-4">
-        <Card className="w-full max-w-md">
-          <CardHeader className="text-center">
-            <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center border-2 border-[#1a1a1a] bg-[#e8e8e0]">
-              <Video className="h-6 w-6 text-[#888]" />
-            </div>
-            <CardTitle>Video not available</CardTitle>
-            <CardDescription>This video is not available or is still processing.</CardDescription>
-          </CardHeader>
-        </Card>
-      </div>
+      <StatusCard
+        icon={<Video className="h-6 w-6 text-[#888]" />}
+        tone="neutral"
+        title="Video not available"
+        description="This video is not available or is still processing."
+      />
     );
   }
 
@@ -506,7 +466,6 @@ export default function SharePage() {
                 comments={flattenedComments}
                 onTimeUpdate={setCurrentTime}
                 onPlaybackIssue={handlePlaybackIssue}
-                allowDownload={false}
               />
             </>
           ) : (
@@ -521,10 +480,7 @@ export default function SharePage() {
               <div className="absolute inset-0 bg-black/45" />
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-white">
                 <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-white/80" />
-                <p className="text-sm font-medium text-white/85">
-                  {activePlaybackError ??
-                    (isLoadingPlayback ? "Loading stream..." : "Preparing stream...")}
-                </p>
+                <p className="text-sm font-medium text-white/85">Preparing stream...</p>
               </div>
             </div>
           )}
@@ -566,60 +522,10 @@ export default function SharePage() {
             </a>
           )}
 
-          {comments === undefined ? (
-            <p className="text-sm text-[#888]">Loading comments...</p>
-          ) : comments.length === 0 ? (
-            <p className="text-sm text-[#888]">No comments yet.</p>
-          ) : (
-            <div className="space-y-3">
-              {comments.map((comment) => (
-                <article key={comment._id} className="border-2 border-[#1a1a1a] bg-[#f0f0e8] p-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="text-sm font-bold text-[#1a1a1a]">{comment.userName}</div>
-                    <button
-                      type="button"
-                      className="font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a]"
-                      onClick={() =>
-                        playerRef.current?.seekTo(comment.timestampSeconds, { play: true })
-                      }
-                    >
-                      {formatTimestamp(comment.timestampSeconds)}
-                    </button>
-                  </div>
-                  <p className="mt-1 text-sm break-words whitespace-pre-wrap text-[#1a1a1a]">
-                    <CommentText text={comment.text} />
-                  </p>
-                  <p className="mt-1 text-[11px] text-[#888]">
-                    {formatRelativeTime(comment._creationTime)}
-                  </p>
-
-                  {comment.replies.length > 0 ? (
-                    <div className="mt-3 ml-4 space-y-2 border-l-2 border-[#1a1a1a] pl-3">
-                      {comment.replies.map((reply) => (
-                        <div key={reply._id} className="text-sm">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-[#1a1a1a]">{reply.userName}</span>
-                            <button
-                              type="button"
-                              className="font-mono text-xs text-[#2d5a2d] hover:text-[#1a1a1a]"
-                              onClick={() =>
-                                playerRef.current?.seekTo(reply.timestampSeconds, { play: true })
-                              }
-                            >
-                              {formatTimestamp(reply.timestampSeconds)}
-                            </button>
-                          </div>
-                          <p className="break-words whitespace-pre-wrap text-[#1a1a1a]">
-                            <CommentText text={reply.text} />
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-                </article>
-              ))}
-            </div>
-          )}
+          <PublicCommentThreads
+            comments={comments}
+            onSeek={(seconds) => playerRef.current?.seekTo(seconds, { play: true })}
+          />
         </section>
       </main>
 

@@ -9,7 +9,6 @@ import { cn } from "@/lib/utils";
 import { useRoutePrewarmIntent } from "@/lib/useRoutePrewarmIntent";
 import { useCommandPalette } from "@/lib/commandPalette";
 import { useFolderDropTarget } from "@/lib/dnd/useFolderDropTarget";
-import type { FolderNode } from "@/lib/folderTree";
 import type { DragPayload } from "@/lib/dnd/payload";
 import { prewarmDashboardIndex } from "../../app/routes/dashboard/-index.data";
 import { TeamSwitcher } from "@/components/teams/TeamSwitcher";
@@ -57,11 +56,8 @@ function ThemeToggleButton() {
 /** Makes a breadcrumb segment a drop target so items can be dragged "up" the
  * tree onto an ancestor (or the team root for top level), file-manager style. */
 export type BreadcrumbDrop = {
-  teamId: Id<"teams">;
   /** Destination folder; omit for "top level" (folders only). */
   targetProjectId?: Id<"projects">;
-  /** Team folder list, for the folder-into-descendant guard. */
-  folders?: readonly FolderNode[];
   disabled?: boolean;
   onDropMove: (payload: DragPayload) => void;
 };
@@ -82,11 +78,9 @@ function BreadcrumbSegment({
   className?: string;
   hideSeparatorOnPhone?: boolean;
 }) {
-  const { ref, isDraggedOver, canDropHere } = useFolderDropTarget<HTMLDivElement>({
+  const { ref, isDraggedOver } = useFolderDropTarget<HTMLDivElement>({
     disabled: !path.drop || path.drop.disabled,
     targetProjectId: path.drop?.targetProjectId,
-    teamId: path.drop?.teamId as Id<"teams">,
-    folders: path.drop?.folders,
     onMove: (payload) => path.drop?.onDropMove(payload),
   });
 
@@ -96,8 +90,7 @@ function BreadcrumbSegment({
       className={cn(
         "flex min-w-0 items-center",
         className,
-        isDraggedOver && canDropHere && "bg-[#2d5a2d]/10 text-[#2d5a2d]",
-        isDraggedOver && !canDropHere && "bg-[#dc2626]/10",
+        isDraggedOver && "bg-[#2d5a2d]/10 text-[#2d5a2d]",
       )}
     >
       <span
@@ -111,7 +104,7 @@ function BreadcrumbSegment({
           preload="intent"
           className={cn(
             "mr-2 truncate transition-colors hover:text-[#2d5a2d]",
-            isDraggedOver && canDropHere && "text-[#2d5a2d] underline",
+            isDraggedOver && "text-[#2d5a2d] underline",
           )}
           {...path.prewarmIntentHandlers}
         >

@@ -11,11 +11,7 @@ import {
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { BUCKET_NAME, getS3Client } from "./s3";
-import {
-  MULTIPART_PART_SIZE_BYTES,
-  PRESIGN_PART_EXPIRES_SEC,
-  computePartCount,
-} from "./uploadLimits";
+import { PRESIGN_PART_EXPIRES_SEC } from "./uploadLimits";
 
 export type UploadedPartInfo = {
   partNumber: number;
@@ -87,11 +83,7 @@ export async function listMultipartUploadedParts(args: {
     );
 
     for (const part of result.Parts ?? []) {
-      if (
-        typeof part.PartNumber === "number" &&
-        typeof part.ETag === "string" &&
-        part.ETag.length > 0
-      ) {
+      if (part.PartNumber && part.ETag) {
         parts.push({
           partNumber: part.PartNumber,
           etag: part.ETag,
@@ -184,10 +176,4 @@ export async function listMultipartUploadsInitiatedBefore(args: { cutoff: number
   }
 
   return uploads;
-}
-
-export function getMultipartPlan(fileSize: number) {
-  const partSizeBytes = MULTIPART_PART_SIZE_BYTES;
-  const partCount = computePartCount(fileSize, partSizeBytes);
-  return { partSizeBytes, partCount };
 }

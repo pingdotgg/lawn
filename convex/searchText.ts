@@ -46,7 +46,6 @@ export function queryWords(query: string) {
 // Lower is better: 0 exact, 1 starts with the query, 2 every query word starts
 // a title word, 3 some query words match, 4 nothing matches.
 export function matchRank(title: string, query: string[]) {
-  if (query.length === 0) return 4;
   const phrase = query.join(" ");
   const folded = words(title).join(" ").toLowerCase();
   if (folded === phrase) return 0;
@@ -57,24 +56,11 @@ export function matchRank(title: string, query: string[]) {
   return hits > 0 ? 3 : 4;
 }
 
-const isLetter = (char: string | undefined) => !!char && /\p{L}/u.test(char);
-const isAlphanumeric = (char: string | undefined) => !!char && /[\p{L}\p{N}]/u.test(char);
-const isLower = (char: string | undefined) => !!char && /\p{Ll}/u.test(char);
-const isUpper = (char: string | undefined) => !!char && /\p{Lu}/u.test(char);
-
-// Offsets where a word or subword starts, using the same boundaries as tokenize.
-function wordStarts(text: string) {
-  return Array.from({ length: text.length }, (_, i) => i).filter((i) => {
-    const [prev, char, next] = [text[i - 1], text[i], text[i + 1]];
-    if (!isAlphanumeric(char)) return false;
-    return (
-      !isAlphanumeric(prev) ||
-      (isLower(prev) && isUpper(char)) ||
-      (isUpper(prev) && isUpper(char) && isLower(next)) ||
-      isLetter(prev) !== isLetter(char)
-    );
-  });
-}
+// Where a word or subword starts, using the same boundaries as tokenize.
+const WORD_START = new RegExp(
+  `(?<![\\p{L}\\p{N}])(?=[\\p{L}\\p{N}])|${SUBWORD_BOUNDARY.source}`,
+  "gu",
+);
 
 // [start, end) ranges of `text` that query words prefix, for highlighting.
 export function highlightRanges(text: string, query: string[]) {
@@ -87,16 +73,13 @@ export function highlightRanges(text: string, query: string[]) {
   const units = codePoints.flatMap((char, i) =>
     fold(char)
       .split("")
-      .map((unit) => {
-        const lower = unit.toLowerCase();
-        return { unit, lower: lower.length === 1 ? lower : unit, offset: offsets[i] };
-      }),
+      .map((unit) => ({ unit, lower: unit.toLowerCase(), offset: offsets[i] })),
   );
   const folded = units.map(({ unit }) => unit).join("");
   const lower = units.map(({ lower }) => lower).join("");
 
   const ranges: Array<[number, number]> = [];
-  for (const start of wordStarts(folded)) {
+  for (const { index: start } of folded.matchAll(WORD_START)) {
     const begin = units[start].offset;
     if (begin < (ranges.at(-1)?.[1] ?? 0)) continue;
     const longest = query

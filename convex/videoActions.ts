@@ -7,25 +7,23 @@ import {
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { ActionCtx, internalAction } from "./_generated/server";
 import { action, type ActorActionCtx } from "./functions";
 import { api, internal } from "./_generated/api";
 import { Doc, Id } from "./_generated/dataModel";
 import {
-  buildMuxPlaybackUrl,
-  buildMuxThumbnailUrl,
   createMuxAssetFromInputUrl,
   createPublicPlaybackId,
   deleteMuxAsset,
   getMuxAsset,
 } from "./mux";
+import { buildMuxPlaybackUrl, buildMuxThumbnailUrl } from "./muxUrls";
 import { BUCKET_NAME, getS3Client } from "./s3";
 import {
   abortMultipartUploadSession,
   completeMultipartUploadSession,
   createMultipartUploadSession,
-  getMultipartPlan,
   isMissingUploadError,
   listMultipartUploadsInitiatedBefore,
   listMultipartUploadedParts,
@@ -35,39 +33,23 @@ import {
 import {
   ALREADY_UPLOADED_ERROR,
   MAX_SIGN_PARTS_BATCH,
+  MULTIPART_PART_SIZE_BYTES,
   ORPHANED_MULTIPART_SWEEP_BATCH_SIZE,
   ORPHANED_MULTIPART_UPLOAD_THRESHOLD_MS,
   PRESIGN_SINGLE_PUT_EXPIRES_SEC,
-  SINGLE_PUT_MAX_BYTES,
   STALE_UPLOAD_SWEEP_BATCH_SIZE,
   STALE_UPLOAD_THRESHOLD_MS,
   UNPROCESSED_FILE_ERROR,
+  UPLOAD_CONTENT_TYPES,
   assertVideoFileSizeAllowed,
   usesMultipartUpload,
 } from "./uploadLimits";
-const ALLOWED_UPLOAD_CONTENT_TYPES = new Set([
-  "video/mp4",
-  "video/x-m4v",
-  "video/quicktime",
-  "video/webm",
-  "video/x-matroska",
-]);
+const ALLOWED_UPLOAD_CONTENT_TYPES = new Set<string>(UPLOAD_CONTENT_TYPES);
 const MUX_STATUS_SWEEP_BATCH_SIZE = 10;
 const MEDIA_DELETION_CONCURRENCY = 5;
-const MUX_STATUS_SWEEP_LOCK = "mux-status-sweep";
-const MUX_STATUS_SWEEP_LOCK_TTL_MS = 5 * 60 * 1000;
 
 function getExtensionFromKey(key: string, fallback = "mp4") {
-  let source = key;
-  if (key.startsWith("http://") || key.startsWith("https://")) {
-    try {
-      source = new URL(key).pathname;
-    } catch {
-      source = key;
-    }
-  }
-
-  const ext = source.split(".").pop();
+  const ext = key.split(".").pop();
   if (!ext) return fallback;
   if (ext.length > 8 || /[^a-zA-Z0-9]/.test(ext)) return fallback;
   return ext.toLowerCase();
@@ -89,20 +71,31 @@ function buildDownloadFilename(title: string | undefined, key: string) {
   return safeTitle.endsWith(`.${ext}`) ? safeTitle : `${safeTitle}.${ext}`;
 }
 
+const downloadValidator = v.object({
+  url: v.string(),
+  filename: v.string(),
+});
+
 async function buildDownloadResult(
-  key: string,
-  options: {
-    title?: string;
-    contentType?: string;
-  },
-): Promise<{ url: string; filename: string }> {
-  const filename = buildDownloadFilename(options.title, key);
+  video: Pick<Doc<"videos">, "title" | "contentType" | "s3Key" | "status"> | null | undefined,
+): Promise<Infer<typeof downloadValidator>> {
+  if (!video) {
+    throw new Error("Video not found");
+  }
+  if (video.status !== "ready") {
+    throw new Error(getDownloadUnavailableMessage(video.status));
+  }
+  if (!video.s3Key) {
+    throw new Error("Original bucket file not found for this video");
+  }
+
+  const filename = buildDownloadFilename(video.title, video.s3Key);
 
   return {
-    url: await buildSignedBucketObjectUrl(key, {
+    url: await buildSignedBucketObjectUrl(video.s3Key, {
       expiresIn: 600,
       filename,
-      contentType: options.contentType ?? "video/mp4",
+      contentType: video.contentType ?? "video/mp4",
     }),
     filename,
   };
@@ -140,11 +133,6 @@ async function buildSignedBucketObjectUrl(
   return await getSignedUrl(s3, command, { expiresIn: options?.expiresIn ?? 600 });
 }
 
-function getValueString(value: unknown, field: string): string | null {
-  const raw = (value as Record<string, unknown>)[field];
-  return typeof raw === "string" && raw.length > 0 ? raw : null;
-}
-
 function normalizeContentType(contentType: string | null | undefined): string {
   if (!contentType) return "";
   return contentType.split(";")[0].trim().toLowerCase();
@@ -167,12 +155,6 @@ function validateUploadRequestOrThrow(args: { fileSize: number; contentType: str
   assertUploadContentTypeAllowed(normalizedContentType);
 
   return normalizedContentType;
-}
-
-function validateSinglePutSizeOrThrow(fileSize: number) {
-  if (fileSize > SINGLE_PUT_MAX_BYTES) {
-    throw new Error("Video file requires multipart upload.");
-  }
 }
 
 function buildVideoObjectKey(videoId: Id<"videos">, filename: string) {
@@ -213,27 +195,13 @@ function validatePartNumbersOrThrow(
   }
 }
 
-function canResumeMultipartUpload(
-  video: {
-    status: string;
-    s3Key?: string;
-    s3MultipartUploadId?: string;
-    s3MultipartPartSizeBytes?: number;
-    s3MultipartPartCount?: number;
-    fileSize?: number;
-  },
-  fileSize: number,
-) {
+function canResumeMultipartUpload(video: Doc<"videos">, fileSize: number) {
   return (
     video.status === "uploading" &&
-    typeof video.s3Key === "string" &&
-    video.s3Key.length > 0 &&
-    typeof video.s3MultipartUploadId === "string" &&
-    video.s3MultipartUploadId.length > 0 &&
-    typeof video.s3MultipartPartSizeBytes === "number" &&
-    video.s3MultipartPartSizeBytes > 0 &&
-    typeof video.s3MultipartPartCount === "number" &&
-    video.s3MultipartPartCount > 0 &&
+    video.s3Key &&
+    video.s3MultipartUploadId &&
+    video.s3MultipartPartSizeBytes &&
+    video.s3MultipartPartCount &&
     video.fileSize === fileSize
   );
 }
@@ -243,24 +211,12 @@ function canResumeMultipartUpload(
 // passed explicitly and the agent twin re-resolves the actor from it.
 async function getVideoAsActor(ctx: ActorActionCtx, videoId: Id<"videos">) {
   const agent = ctx.actor?.agent;
-  const video = agent
+  return agent
     ? await ctx.runQuery(internal.agentApi.videosGet, {
         agentConnectionId: agent.connectionId,
         videoId,
       })
     : await ctx.runQuery(api.videos.get, { videoId });
-  return video as (Doc<"videos"> & { role?: string }) | null;
-}
-
-async function getPlayableVideoAsActor(ctx: ActorActionCtx, videoId: Id<"videos">) {
-  const agent = ctx.actor?.agent;
-  const video = agent
-    ? await ctx.runQuery(internal.agentApi.videosGetVideoForPlayback, {
-        agentConnectionId: agent.connectionId,
-        videoId,
-      })
-    : await ctx.runQuery(api.videos.getVideoForPlayback, { videoId });
-  return video as Doc<"videos"> | null;
 }
 
 async function requireVideoMemberAccess(
@@ -268,7 +224,7 @@ async function requireVideoMemberAccess(
   videoId: Id<"videos">,
 ): Promise<Doc<"videos">> {
   const video = await getVideoAsActor(ctx, videoId);
-  if (!video || video.role === "viewer") {
+  if (video.role === "viewer") {
     throw new Error("Requires member role or higher");
   }
   return video;
@@ -565,7 +521,8 @@ export const initiateVideoUpload = action({
         key,
         contentType: normalizedContentType,
       });
-      const { partSizeBytes, partCount } = getMultipartPlan(args.fileSize);
+      const partSizeBytes = MULTIPART_PART_SIZE_BYTES;
+      const partCount = Math.ceil(args.fileSize / partSizeBytes);
 
       await ctx.runMutation(internal.videos.setUploadInfo, {
         videoId: args.videoId,
@@ -587,8 +544,6 @@ export const initiateVideoUpload = action({
         uploadedParts: [],
       };
     }
-
-    validateSinglePutSizeOrThrow(args.fileSize);
 
     const s3 = getS3Client();
     const key = buildVideoObjectKey(args.videoId, args.filename);
@@ -697,11 +652,6 @@ export const completeMultipartUpload = action({
       partCount,
     );
 
-    const partNumbers = new Set(normalizedParts.map((part) => part.partNumber));
-    if (partNumbers.size !== partCount) {
-      throw new Error("Multipart upload parts are incomplete.");
-    }
-
     await ctx.runMutation(internal.videos.touchUploadActivity, { videoId: args.videoId });
     try {
       await completeMultipartUploadSession({
@@ -741,55 +691,6 @@ export const abortVideoUpload = action({
     });
 
     return { success: true };
-  },
-});
-
-/** @deprecated Use initiateVideoUpload */
-export const getUploadUrl = action({
-  args: {
-    videoId: v.id("videos"),
-    filename: v.string(),
-    fileSize: v.number(),
-    contentType: v.string(),
-  },
-  returns: v.object({
-    url: v.string(),
-    uploadId: v.string(),
-  }),
-  handler: async (ctx, args) => {
-    const video = await requireVideoMemberAccess(ctx, args.videoId);
-    const normalizedContentType = validateUploadRequestOrThrow({
-      fileSize: args.fileSize,
-      contentType: args.contentType,
-    });
-    validateSinglePutSizeOrThrow(args.fileSize);
-    await ctx.runQuery(internal.videos.assertVideoUploadAllowed, {
-      videoId: args.videoId,
-      fileSize: args.fileSize,
-    });
-
-    if (await isCompletelyStored(video)) throw new ConvexError(ALREADY_UPLOADED_ERROR);
-
-    const s3 = getS3Client();
-    const key = buildVideoObjectKey(args.videoId, args.filename);
-    const command = new PutObjectCommand({
-      Bucket: BUCKET_NAME,
-      Key: key,
-      ContentType: normalizedContentType,
-    });
-    const url = await getSignedUrl(s3, command, {
-      expiresIn: PRESIGN_SINGLE_PUT_EXPIRES_SEC,
-    });
-
-    await ctx.runMutation(internal.videos.setUploadInfo, {
-      videoId: args.videoId,
-      missingS3Key: video.s3MultipartUploadId ? undefined : video.s3Key,
-      s3Key: key,
-      fileSize: args.fileSize,
-      contentType: normalizedContentType,
-    });
-
-    return { url, uploadId: key };
   },
 });
 
@@ -982,20 +883,16 @@ const muxAssetCheckResultValidator = v.object({
   ),
 });
 
-type MuxAssetCheckResult = {
-  status: "preparing" | "ready" | "errored" | "skipped";
-};
-
 export const checkMuxAssetStatus = action({
   args: {
     videoId: v.id("videos"),
   },
   returns: muxAssetCheckResultValidator,
-  handler: async (ctx, args): Promise<MuxAssetCheckResult> => {
-    const video = await ctx.runQuery(api.videos.getVideoForPlayback, {
+  handler: async (ctx, args): Promise<Infer<typeof muxAssetCheckResultValidator>> => {
+    const video = await ctx.runQuery(api.videos.get, {
       videoId: args.videoId,
     });
-    if (!video || video.status !== "processing" || !video.muxAssetId) {
+    if (video.status !== "processing" || !video.muxAssetId) {
       return { status: "skipped" as const };
     }
 
@@ -1013,46 +910,29 @@ export const sweepMuxAssetStatuses = internalAction({
     reconciled: v.number(),
   }),
   handler: async (ctx) => {
-    const lockOwner = crypto.randomUUID();
-    const locked = await ctx.runMutation(internal.videos.claimCronLock, {
-      name: MUX_STATUS_SWEEP_LOCK,
-      owner: lockOwner,
-      ttlMs: MUX_STATUS_SWEEP_LOCK_TTL_MS,
+    const candidates = await ctx.runMutation(internal.videos.claimMuxProcessingCandidates, {
+      limit: MUX_STATUS_SWEEP_BATCH_SIZE,
     });
-    if (!locked) {
-      return { checked: 0, reconciled: 0 };
-    }
+    let checked = 0;
+    let reconciled = 0;
 
-    try {
-      const candidates = await ctx.runMutation(internal.videos.claimMuxProcessingCandidates, {
-        limit: MUX_STATUS_SWEEP_BATCH_SIZE,
-      });
-      let checked = 0;
-      let reconciled = 0;
-
-      for (const candidate of candidates) {
-        try {
-          const result = await reconcileMuxAssetStatus(ctx, candidate);
-          checked += 1;
-          if (result.status === "ready" || result.status === "errored") {
-            reconciled += 1;
-          }
-        } catch (error) {
-          console.error("Failed to reconcile Mux asset status", {
-            videoId: candidate.videoId,
-            muxAssetId: candidate.muxAssetId,
-            error,
-          });
+    for (const candidate of candidates) {
+      try {
+        const result = await reconcileMuxAssetStatus(ctx, candidate);
+        checked += 1;
+        if (result.status === "ready" || result.status === "errored") {
+          reconciled += 1;
         }
+      } catch (error) {
+        console.error("Failed to reconcile Mux asset status", {
+          videoId: candidate.videoId,
+          muxAssetId: candidate.muxAssetId,
+          error,
+        });
       }
-
-      return { checked, reconciled };
-    } finally {
-      await ctx.runMutation(internal.videos.releaseCronLock, {
-        name: MUX_STATUS_SWEEP_LOCK,
-        owner: lockOwner,
-      });
     }
+
+    return { checked, reconciled };
   },
 });
 
@@ -1063,11 +943,11 @@ export const getPlaybackSession = action({
     posterUrl: v.string(),
   }),
   handler: async (ctx, args): Promise<{ url: string; posterUrl: string }> => {
-    const video = await ctx.runQuery(api.videos.getVideoForPlayback, {
+    const video = await ctx.runQuery(api.videos.get, {
       videoId: args.videoId,
     });
 
-    if (!video || !video.muxPlaybackId || video.status !== "ready") {
+    if (!video.muxPlaybackId || video.status !== "ready") {
       throw new Error("Video not found or not ready");
     }
 
@@ -1080,45 +960,20 @@ export const getPlaybackSession = action({
   },
 });
 
-export const getPlaybackUrl = action({
+export const getOriginalPlaybackUrl = action({
   args: { videoId: v.id("videos") },
   returns: v.object({
     url: v.string(),
   }),
   handler: async (ctx, args): Promise<{ url: string }> => {
-    const video = await ctx.runQuery(api.videos.getVideoForPlayback, {
-      videoId: args.videoId,
-    });
-
-    if (!video || !video.muxPlaybackId || video.status !== "ready") {
-      throw new Error("Video not found or not ready");
-    }
-
-    const playbackId = await ensurePublicPlaybackId(ctx, {
-      videoId: args.videoId,
-      muxAssetId: video.muxAssetId,
-      muxPlaybackId: video.muxPlaybackId,
-    });
-    const session = buildPublicPlaybackSession(playbackId);
-    return { url: session.url };
-  },
-});
-
-export const getOriginalPlaybackUrl = action({
-  args: { videoId: v.id("videos") },
-  returns: v.object({
-    url: v.string(),
-    contentType: v.string(),
-  }),
-  handler: async (ctx, args): Promise<{ url: string; contentType: string }> => {
-    const video = await ctx.runQuery(api.videos.getVideoForPlayback, {
+    const video = await ctx.runQuery(api.videos.get, {
       videoId: args.videoId,
     });
 
     // An asset means the file passed the size, type and storage limit checks.
     const isAccepted =
-      video?.status === "ready" || (video?.status === "processing" && video.muxAssetId);
-    if (!video?.s3Key || !isAccepted) {
+      video.status === "ready" || (video.status === "processing" && video.muxAssetId);
+    if (!video.s3Key || !isAccepted) {
       throw new Error("Original bucket file not found for this video");
     }
 
@@ -1128,7 +983,6 @@ export const getOriginalPlaybackUrl = action({
         expiresIn: 600,
         contentType,
       }),
-      contentType,
     };
   },
 });
@@ -1183,95 +1037,36 @@ export const getSharedPlaybackSession = action({
 
 export const getDownloadUrl = action({
   args: { videoId: v.id("videos") },
-  returns: v.object({
-    url: v.string(),
-    filename: v.string(),
-  }),
-  handler: async (ctx, args): Promise<{ url: string; filename: string }> => {
-    const video = await getPlayableVideoAsActor(ctx, args.videoId);
-
-    if (!video) {
-      throw new Error("Video not found");
-    }
-
-    if (video.status !== "ready") {
-      throw new Error(getDownloadUnavailableMessage(video.status));
-    }
-
-    const key = getValueString(video, "s3Key");
-    if (!key) {
-      throw new Error("Original bucket file not found for this video");
-    }
-
-    return await buildDownloadResult(key, {
-      title: video.title,
-      contentType: video.contentType,
-    });
+  returns: downloadValidator,
+  handler: async (ctx, args): Promise<Infer<typeof downloadValidator>> => {
+    return await buildDownloadResult(await getVideoAsActor(ctx, args.videoId));
   },
 });
 
 export const getPublicDownloadUrl = action({
   args: { publicId: v.string() },
-  returns: v.object({
-    url: v.string(),
-    filename: v.string(),
-  }),
-  handler: async (ctx, args): Promise<{ url: string; filename: string }> => {
+  returns: downloadValidator,
+  handler: async (ctx, args): Promise<Infer<typeof downloadValidator>> => {
     const result = await ctx.runQuery(api.videos.getByPublicIdForDownload, {
       publicId: args.publicId,
     });
 
-    if (!result?.video) {
-      throw new Error("Video not found");
-    }
-
-    if (result.video.status !== "ready") {
-      throw new Error(getDownloadUnavailableMessage(result.video.status));
-    }
-
-    const key = getValueString(result.video, "s3Key");
-    if (!key) {
-      throw new Error("Original bucket file not found for this video");
-    }
-
-    return await buildDownloadResult(key, {
-      title: result.video.title,
-      contentType: result.video.contentType,
-    });
+    return await buildDownloadResult(result?.video);
   },
 });
 
 export const getSharedDownloadUrl = action({
   args: { grantToken: v.string() },
-  returns: v.object({
-    url: v.string(),
-    filename: v.string(),
-  }),
-  handler: async (ctx, args): Promise<{ url: string; filename: string }> => {
+  returns: downloadValidator,
+  handler: async (ctx, args): Promise<Infer<typeof downloadValidator>> => {
     const result = await ctx.runQuery(api.videos.getByShareGrantForDownload, {
       grantToken: args.grantToken,
     });
 
-    if (!result?.video) {
-      throw new Error("Video not found");
-    }
-
-    if (!result.allowDownload) {
+    if (result && !result.allowDownload) {
       throw new Error("Downloads are disabled for this shared link.");
     }
 
-    if (result.video.status !== "ready") {
-      throw new Error(getDownloadUnavailableMessage(result.video.status));
-    }
-
-    const key = getValueString(result.video, "s3Key");
-    if (!key) {
-      throw new Error("Original bucket file not found for this video");
-    }
-
-    return await buildDownloadResult(key, {
-      title: result.video.title,
-      contentType: result.video.contentType,
-    });
+    return await buildDownloadResult(result?.video);
   },
 });

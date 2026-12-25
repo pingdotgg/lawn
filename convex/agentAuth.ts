@@ -4,18 +4,12 @@ import type { Doc } from "./_generated/dataModel";
 import { internalQuery, type QueryCtx } from "./_generated/server";
 import { internalMutation, mutation, query } from "./functions";
 import { agentActor, requireActor, type Actor } from "./auth";
-import { agentAccess, clientAuthMethod, oauthRequest } from "./agentAuthTables";
-import {
-  agentApiOrigin,
-  configuredSiteOrigin,
-  deploymentEnvironment,
-  destructiveAgentCommandsAllowed,
-} from "./deployment";
+import { agentAccess, agentAuthTables, oauthRequest } from "./agentAuthTables";
+import { agentApiOrigin, configuredSiteOrigin, deploymentEnvironment } from "./deployment";
 import { generateSecret, hashSecret, SECRET_PATTERN } from "./security";
 
-// Storage for CLI logins and hosted MCP connections. Everything that touches a
-// credential is internal: only the HTTP actions in agentHttp.ts call it, and
-// they pass hashes, never raw tokens. See docs/agents.md.
+// Storage for CLI logins and hosted MCP connections. Bearer and refresh tokens
+// only reach internal functions, already hashed. See docs/agents.md.
 
 const MINUTE = 60_000;
 const GRANT_LIFETIME_MS = 10 * MINUTE;
@@ -28,12 +22,7 @@ const EXPIRE_BATCH = 100;
 export const MAX_CONNECTIONS_PER_PERSON = 100;
 
 export const registerClient = internalMutation({
-  args: {
-    name: v.string(),
-    redirectUris: v.array(v.string()),
-    method: clientAuthMethod,
-    secretHash: v.optional(v.string()),
-  },
+  args: agentAuthTables.agentClients.validator.fields,
   handler: async (ctx, args) => await ctx.db.insert("agentClients", args),
 });
 
@@ -333,7 +322,7 @@ export const approvalRequest = query({
   },
 });
 
-function oauthCallbackUrl(
+export function oauthCallbackUrl(
   request: { redirectUri: string; state: string },
   result: { code: string } | { error: string },
 ) {
@@ -414,7 +403,6 @@ export const list = query({
       access: connection.access,
       createdAt: connection._creationTime,
       lastUsedAt: connection.lastUsedAt ?? null,
-      expiresAt: connection.expiresAt,
     }));
   },
 });
@@ -444,7 +432,6 @@ export const endpoints = query({
       mcpUrl: `${apiOrigin}/mcp`,
       // The CLI talks to production unless told otherwise.
       isProduction: deploymentEnvironment() === "production",
-      destructiveCommandsAllowed: destructiveAgentCommandsAllowed(),
     };
   },
 });

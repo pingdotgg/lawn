@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  parseDashboardSort,
   readDashboardSortPreference,
   writeDashboardSortPreference,
 } from "./dashboardSortPreference";
@@ -15,14 +14,6 @@ function fakeStorage(initial: Record<string, string> = {}) {
     },
   };
 }
-
-test("parses only known sort values", () => {
-  assert.equal(parseDashboardSort("alphabetical"), "alphabetical");
-  assert.equal(parseDashboardSort("last-uploaded"), "last-uploaded");
-  assert.equal(parseDashboardSort("newest"), undefined);
-  assert.equal(parseDashboardSort(null), undefined);
-  assert.equal(parseDashboardSort(undefined), undefined);
-});
 
 test("reads the stored sort and falls back to last-uploaded", () => {
   assert.equal(

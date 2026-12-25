@@ -1,5 +1,3 @@
-"use client";
-
 import {
   createContext,
   useCallback,
@@ -14,11 +12,6 @@ const THEME_STORAGE_KEY = "lawn-theme";
 
 type Theme = "light" | "dark";
 
-function getSystemTheme(): Theme {
-  if (typeof window === "undefined") return "light";
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 function getInitialTheme(): Theme {
   if (typeof document === "undefined") return "light";
 
@@ -32,7 +25,7 @@ function getInitialTheme(): Theme {
     return storedTheme;
   }
 
-  return getSystemTheme();
+  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 }
 
 interface ThemeContextValue {
@@ -65,10 +58,9 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const mounted = useMounted();
 
   useEffect(() => {
-    if (!mounted) return;
     document.documentElement.setAttribute("data-theme", theme);
     localStorage.setItem(THEME_STORAGE_KEY, theme);
-  }, [mounted, theme]);
+  }, [theme]);
 
   const toggleTheme = useCallback(() => {
     setTheme((t) => (t === "dark" ? "light" : "dark"));
@@ -76,8 +68,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
   // Keyboard shortcut: Ctrl/Cmd + Shift + L
   useEffect(() => {
-    if (!mounted) return;
-
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "l") {
         e.preventDefault();
@@ -87,7 +77,7 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [mounted, toggleTheme]);
+  }, [toggleTheme]);
 
   const value = useMemo(() => ({ theme, toggleTheme, mounted }), [theme, toggleTheme, mounted]);
 

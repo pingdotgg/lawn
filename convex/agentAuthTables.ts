@@ -1,7 +1,7 @@
 import { defineTable } from "convex/server";
 import { v } from "convex/values";
 
-export const clientAuthMethod = v.union(
+const clientAuthMethod = v.union(
   v.literal("none"),
   v.literal("client_secret_basic"),
   v.literal("client_secret_post"),
@@ -85,8 +85,7 @@ export const agentAuthTables = {
     .index("by_hash", ["hash"])
     .index("by_expires_at", ["expiresAt"]),
 
-  // One row per change an agent made, written in the same transaction as the
-  // change. Outlives the connection so a revoked agent stays traceable.
+  // One row per change an agent made, kept after its connection is revoked.
   agentAuditLog: defineTable({
     connectionId: v.id("agentConnections"),
     connectionName: v.string(),

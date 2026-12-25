@@ -14,8 +14,8 @@ import { cn } from "@/lib/utils";
 
 type VideoSelectionBarProps = {
   count: number;
-  onMove?: () => void;
-  onSetStatus?: (status: VideoWorkflowStatus) => void;
+  onMove: () => void;
+  onSetStatus: (status: VideoWorkflowStatus) => void;
   onDelete?: () => void;
   onClear: () => void;
 };
@@ -42,44 +42,40 @@ export function VideoSelectionBar({
       >
         {count} selected
       </span>
-      {onMove && (
-        <button
-          type="button"
-          className={actionClassName}
-          aria-label="Move selected videos"
-          onClick={onMove}
-        >
-          <FolderInput className="h-4 w-4" />
-          <span className="hidden sm:inline">Move</span>
-        </button>
-      )}
-      {onSetStatus && (
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" className={actionClassName}>
-              Status
-              <ChevronDown className="h-3.5 w-3.5 opacity-60" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" side="top">
-            {VIDEO_WORKFLOW_STATUS_OPTIONS.map((option) => (
-              <DropdownMenuItem
-                key={option.value}
-                className="gap-2"
-                onSelect={() => onSetStatus(option.value)}
-              >
-                <span
-                  className={cn(
-                    "h-2 w-2 shrink-0 rounded-full",
-                    workflowStatusDotColor(option.value),
-                  )}
-                />
-                {option.label}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      <button
+        type="button"
+        className={actionClassName}
+        aria-label="Move selected videos"
+        onClick={onMove}
+      >
+        <FolderInput className="h-4 w-4" />
+        <span className="hidden sm:inline">Move</span>
+      </button>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button" className={actionClassName}>
+            Status
+            <ChevronDown className="h-3.5 w-3.5 opacity-60" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" side="top">
+          {VIDEO_WORKFLOW_STATUS_OPTIONS.map((option) => (
+            <DropdownMenuItem
+              key={option.value}
+              className="gap-2"
+              onSelect={() => onSetStatus(option.value)}
+            >
+              <span
+                className={cn(
+                  "h-2 w-2 shrink-0 rounded-full",
+                  workflowStatusDotColor(option.value),
+                )}
+              />
+              {option.label}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
       {onDelete && (
         <button
           type="button"

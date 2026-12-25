@@ -19,19 +19,19 @@ export type DashboardAccessState =
   | { kind: "not-found" }
   | { kind: "auth-unavailable" };
 
+function resolvePublicLink(input: DashboardAccessInput): DashboardAccessState | null {
+  if (!input.publicLookupRequired) return null;
+  if (input.publicId === undefined) return { kind: "loading" };
+  return input.publicId ? { kind: "redirect-public", publicId: input.publicId } : null;
+}
+
 export function resolveDashboardAccess(input: DashboardAccessInput): DashboardAccessState {
   if (!input.clerkLoaded) {
     return { kind: "loading" };
   }
 
   if (!input.hasClerkUser) {
-    if (input.publicLookupRequired && input.publicId === undefined) {
-      return { kind: "loading" };
-    }
-    if (input.publicLookupRequired && input.publicId) {
-      return { kind: "redirect-public", publicId: input.publicId };
-    }
-    return { kind: "redirect-sign-in" };
+    return resolvePublicLink(input) ?? { kind: "redirect-sign-in" };
   }
 
   if (input.convexAuthLoading) {
@@ -39,13 +39,7 @@ export function resolveDashboardAccess(input: DashboardAccessInput): DashboardAc
   }
 
   if (!input.convexAuthenticated) {
-    if (input.publicLookupRequired && input.publicId === undefined) {
-      return { kind: "loading" };
-    }
-    if (input.publicLookupRequired && input.publicId) {
-      return { kind: "redirect-public", publicId: input.publicId };
-    }
-    return { kind: "auth-unavailable" };
+    return resolvePublicLink(input) ?? { kind: "auth-unavailable" };
   }
 
   if (!input.contextRequired) {
@@ -60,13 +54,5 @@ export function resolveDashboardAccess(input: DashboardAccessInput): DashboardAc
     return { kind: "dashboard" };
   }
 
-  if (input.publicLookupRequired && input.publicId === undefined) {
-    return { kind: "loading" };
-  }
-
-  if (input.publicLookupRequired && input.publicId) {
-    return { kind: "redirect-public", publicId: input.publicId };
-  }
-
-  return { kind: "not-found" };
+  return resolvePublicLink(input) ?? { kind: "not-found" };
 }

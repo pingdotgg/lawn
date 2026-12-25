@@ -1,51 +1,13 @@
 import { v } from "convex/values";
-import { MutationCtx, QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { MutationCtx } from "./_generated/server";
 import { mutation, query } from "./functions";
-import { requireActor, requireVideoAccess } from "./auth";
+import { requireActor, requireVideoAccess, type Actor } from "./auth";
+import { toThreadedComments } from "./commentThreads";
 import { resolveActiveShareGrant } from "./shareAccess";
 import { resolvePublicVideo } from "./videos";
 
-function toThreadedComments<
-  T extends { _id: string; parentId?: string; timestampSeconds: number; _creationTime: number },
->(comments: T[]) {
-  const topLevel: T[] = [];
-  const repliesByParent = new Map<string, T[]>();
-
-  for (const comment of comments) {
-    if (!comment.parentId) {
-      topLevel.push(comment);
-      continue;
-    }
-
-    const replies = repliesByParent.get(comment.parentId);
-    if (replies) {
-      replies.push(comment);
-    } else {
-      repliesByParent.set(comment.parentId, [comment]);
-    }
-  }
-
-  topLevel.sort((a, b) => a.timestampSeconds - b.timestampSeconds);
-  for (const replies of repliesByParent.values()) {
-    replies.sort((a, b) => a._creationTime - b._creationTime);
-  }
-
-  return topLevel.map((comment) => ({
-    ...comment,
-    replies: repliesByParent.get(comment._id) ?? [],
-  }));
-}
-
-function toPublicCommentPayload(comment: {
-  _id: string;
-  _creationTime: number;
-  text: string;
-  timestampSeconds: number;
-  parentId?: string;
-  resolved: boolean;
-  userName: string;
-  userAvatarUrl?: string;
-}) {
+function toPublicCommentPayload(comment: Doc<"comments">) {
   return {
     _id: comment._id,
     _creationTime: comment._creationTime,
@@ -58,10 +20,29 @@ function toPublicCommentPayload(comment: {
   };
 }
 
-async function getPublicVideoByPublicId(ctx: QueryCtx | MutationCtx, publicId: string) {
-  // Resolve to the same version the public watch page serves so comments are
-  // read from and written to the cut the viewer is actually watching.
-  return await resolvePublicVideo(ctx, publicId);
+async function insertComment(
+  ctx: MutationCtx,
+  actor: Actor,
+  videoId: Id<"videos">,
+  args: { text: string; timestampSeconds: number; parentId?: Id<"comments"> },
+) {
+  if (args.parentId) {
+    const parent = await ctx.db.get(args.parentId);
+    if (!parent || parent.videoId !== videoId) {
+      throw new Error("Invalid parent comment");
+    }
+  }
+
+  return await ctx.db.insert("comments", {
+    videoId,
+    userClerkId: actor.userId,
+    userName: actor.name,
+    userAvatarUrl: actor.avatarUrl,
+    text: args.text,
+    timestampSeconds: args.timestampSeconds,
+    parentId: args.parentId,
+    resolved: false,
+  });
 }
 
 export const list = query({
@@ -88,23 +69,7 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const { actor } = await requireVideoAccess(ctx, ctx.actor, args.videoId, "viewer");
 
-    if (args.parentId) {
-      const parent = await ctx.db.get(args.parentId);
-      if (!parent || parent.videoId !== args.videoId) {
-        throw new Error("Invalid parent comment");
-      }
-    }
-
-    return await ctx.db.insert("comments", {
-      videoId: args.videoId,
-      userClerkId: actor.userId,
-      userName: actor.name,
-      userAvatarUrl: actor.avatarUrl,
-      text: args.text,
-      timestampSeconds: args.timestampSeconds,
-      parentId: args.parentId,
-      resolved: false,
-    });
+    return await insertComment(ctx, actor, args.videoId, args);
   },
 });
 
@@ -117,29 +82,13 @@ export const createForPublic = mutation({
   },
   handler: async (ctx, args) => {
     const actor = requireActor(ctx.actor);
-    const video = await getPublicVideoByPublicId(ctx, args.publicId);
+    const video = await resolvePublicVideo(ctx, args.publicId);
 
     if (!video) {
       throw new Error("Video not found");
     }
 
-    if (args.parentId) {
-      const parent = await ctx.db.get(args.parentId);
-      if (!parent || parent.videoId !== video._id) {
-        throw new Error("Invalid parent comment");
-      }
-    }
-
-    return await ctx.db.insert("comments", {
-      videoId: video._id,
-      userClerkId: actor.userId,
-      userName: actor.name,
-      userAvatarUrl: actor.avatarUrl,
-      text: args.text,
-      timestampSeconds: args.timestampSeconds,
-      parentId: args.parentId,
-      resolved: false,
-    });
+    return await insertComment(ctx, actor, video._id, args);
   },
 });
 
@@ -163,42 +112,7 @@ export const createForShareGrant = mutation({
       throw new Error("Video not found");
     }
 
-    if (args.parentId) {
-      const parent = await ctx.db.get(args.parentId);
-      if (!parent || parent.videoId !== video._id) {
-        throw new Error("Invalid parent comment");
-      }
-    }
-
-    return await ctx.db.insert("comments", {
-      videoId: video._id,
-      userClerkId: actor.userId,
-      userName: actor.name,
-      userAvatarUrl: actor.avatarUrl,
-      text: args.text,
-      timestampSeconds: args.timestampSeconds,
-      parentId: args.parentId,
-      resolved: false,
-    });
-  },
-});
-
-export const update = mutation({
-  args: {
-    commentId: v.id("comments"),
-    text: v.string(),
-  },
-  handler: async (ctx, args) => {
-    const actor = requireActor(ctx.actor);
-
-    const comment = await ctx.db.get(args.commentId);
-    if (!comment) throw new Error("Comment not found");
-
-    if (comment.userClerkId !== actor.userId) {
-      throw new Error("You can only edit your own comments");
-    }
-
-    await ctx.db.patch(args.commentId, { text: args.text });
+    return await insertComment(ctx, actor, video._id, args);
   },
 });
 
@@ -269,7 +183,7 @@ export const getThreaded = query({
 export const getThreadedForPublic = query({
   args: { publicId: v.string() },
   handler: async (ctx, args) => {
-    const video = await getPublicVideoByPublicId(ctx, args.publicId);
+    const video = await resolvePublicVideo(ctx, args.publicId);
     if (!video) {
       return [];
     }

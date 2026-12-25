@@ -8,11 +8,7 @@ This repo is configured so Vercel runs:
 bun run build:vercel
 ```
 
-`build:vercel` runs Convex deployment first, then runs the app build via Convex:
-
-```bash
-bunx convex deploy --cmd 'bun run build' --cmd-url-env-var-name VITE_CONVEX_URL
-```
+`build:vercel` runs [`scripts/vercel-build.sh`](../scripts/vercel-build.sh), which deploys Convex and builds the app against it.
 
 Required Vercel environment variable:
 

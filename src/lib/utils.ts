@@ -30,10 +30,8 @@ export function formatBytes(bytes: number): string {
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
 
-export function formatRelativeTime(date: Date | number): string {
-  const now = new Date();
-  const d = typeof date === "number" ? new Date(date) : date;
-  const diff = now.getTime() - d.getTime();
+export function formatRelativeTime(timestamp: number): string {
+  const diff = Date.now() - timestamp;
 
   const seconds = Math.floor(diff / 1000);
   const minutes = Math.floor(seconds / 60);
@@ -41,7 +39,7 @@ export function formatRelativeTime(date: Date | number): string {
   const days = Math.floor(hours / 24);
 
   if (days > 30) {
-    return d.toLocaleDateString();
+    return new Date(timestamp).toLocaleDateString();
   }
   if (days > 0) {
     return `${days}d ago`;

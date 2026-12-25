@@ -1,5 +1,3 @@
-"use client";
-
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
@@ -41,6 +39,69 @@ interface ShareDialogProps {
   videoId: Id<"videos">;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+}
+
+function expiryLabel(days: number | undefined) {
+  if (!days) return "Never expires";
+  return days === 1 ? "1 day" : `${days} days`;
+}
+
+function LinkActions({
+  id,
+  path,
+  label,
+  variant,
+  checkClassName,
+  copiedId,
+  onCopy,
+}: {
+  id: string;
+  path: string;
+  label: string;
+  variant: "outline" | "ghost";
+  checkClassName?: string;
+  copiedId: string | null;
+  onCopy: (id: string, path: string, withTitle: boolean) => Promise<void>;
+}) {
+  const titleId = `${id}:title`;
+
+  return (
+    <>
+      <Button
+        variant={variant}
+        size="icon"
+        onClick={() => void onCopy(id, path, false)}
+        aria-label={`Copy ${label}`}
+      >
+        {copiedId === id ? (
+          <Check className={cn("h-4 w-4", checkClassName)} />
+        ) : (
+          <Copy className="h-4 w-4" />
+        )}
+      </Button>
+      <Button
+        variant={variant}
+        size="icon"
+        onClick={() => void onCopy(titleId, path, true)}
+        aria-label={`Copy ${label} with title`}
+        title="Copy with title"
+      >
+        {copiedId === titleId ? (
+          <Check className={cn("h-4 w-4", checkClassName)} />
+        ) : (
+          <ClipboardType className="h-4 w-4" />
+        )}
+      </Button>
+      <Button
+        variant={variant}
+        size="icon"
+        onClick={() => window.open(path, "_blank")}
+        aria-label={`Open ${label}`}
+      >
+        <ExternalLink className="h-4 w-4" />
+      </Button>
+    </>
+  );
 }
 
 export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
@@ -131,7 +192,6 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
   };
 
   const handleCreateLink = async () => {
-    if (!canManageSharing) return;
     const contextEpoch = mutationContextEpochRef.current.current();
     const requestVideoId = videoId;
     setIsCreating(true);
@@ -159,8 +219,7 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
   };
 
   const handleSetVisibility = async (visibility: "public" | "private") => {
-    if (!video || !canManageSharing || isUpdatingVisibility || video.visibility === visibility)
-      return;
+    if (video?.visibility === visibility) return;
     const contextEpoch = mutationContextEpochRef.current.current();
     const requestVideoId = videoId;
     setIsUpdatingVisibility(true);
@@ -180,13 +239,6 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
   const versionBrowsingEnabled = video?.allowPublicVersionBrowsing !== false;
 
   const handleSetVersionBrowsing = async (enabled: boolean) => {
-    if (
-      !video ||
-      !canManageSharing ||
-      isUpdatingVersionBrowsing ||
-      versionBrowsingEnabled === enabled
-    )
-      return;
     const contextEpoch = mutationContextEpochRef.current.current();
     const requestVideoId = videoId;
     setIsUpdatingVersionBrowsing(true);
@@ -234,25 +286,10 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
       tone: "success",
       message: withTitle ? "Link copied with title." : "Link copied to clipboard.",
     });
-    copyTimeoutRef.current = window.setTimeout(() => {
-      if (copySequenceRef.current === requestId) {
-        setCopiedId((current) => (current === id ? null : current));
-      }
-      copyTimeoutRef.current = null;
-    }, 2000);
-  };
-
-  const handleCopyLink = async (token: string, withTitle = false) => {
-    await copyLink(withTitle ? `${token}:title` : token, `/share/${token}`, withTitle);
-  };
-
-  const handleCopyPublicLink = async (withTitle = false) => {
-    if (!video?.publicId) return;
-    await copyLink(withTitle ? "public:title" : "public", watchPath(video.publicId), withTitle);
+    copyTimeoutRef.current = window.setTimeout(() => setCopiedId(null), 2000);
   };
 
   const handleDeleteLink = async (linkId: Id<"shareLinks">) => {
-    if (!canManageSharing) return;
     if (!confirm("Are you sure you want to delete this share link?")) return;
     const contextEpoch = mutationContextEpochRef.current.current();
     const requestVideoId = videoId;
@@ -269,8 +306,6 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
       }
     }
   };
-
-  const publicWatchPath = video?.publicId ? watchPath(video.publicId) : null;
 
   return (
     <Dialog open={open} onOpenChange={handleDialogOpenChange}>
@@ -350,46 +385,19 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
         {/* Public URL + version browsing */}
         {video?.visibility === "public" ? (
           <div className="space-y-3">
-            {publicWatchPath ? (
-              <div className="flex items-center gap-2">
-                <code className="min-w-0 flex-1 truncate border-2 border-[#1a1a1a] bg-[#e8e8e0] px-3 py-2 font-mono text-sm">
-                  {publicWatchPath}
-                </code>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => void handleCopyPublicLink()}
-                  aria-label="Copy public URL"
-                >
-                  {copiedId === "public" ? (
-                    <Check className="h-4 w-4" />
-                  ) : (
-                    <Copy className="h-4 w-4" />
-                  )}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => void handleCopyPublicLink(true)}
-                  aria-label="Copy public URL with title"
-                  title="Copy with title"
-                >
-                  {copiedId === "public:title" ? (
-                    <Check className="h-4 w-4" />
-                  ) : (
-                    <ClipboardType className="h-4 w-4" />
-                  )}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="icon"
-                  onClick={() => window.open(publicWatchPath, "_blank")}
-                  aria-label="Open public URL"
-                >
-                  <ExternalLink className="h-4 w-4" />
-                </Button>
-              </div>
-            ) : null}
+            <div className="flex items-center gap-2">
+              <code className="min-w-0 flex-1 truncate border-2 border-[#1a1a1a] bg-[#e8e8e0] px-3 py-2 font-mono text-sm">
+                {watchPath(video.publicId)}
+              </code>
+              <LinkActions
+                id="public"
+                path={watchPath(video.publicId)}
+                label="public URL"
+                variant="outline"
+                copiedId={copiedId}
+                onCopy={copyLink}
+              />
+            </div>
 
             <div className="flex items-center justify-between gap-4">
               <div>
@@ -431,7 +439,6 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
 
         <Separator />
 
-        {/* Restricted links */}
         <div className="space-y-3">
           <div>
             <h3 className="text-sm font-bold text-[#1a1a1a]">Restricted links</h3>
@@ -446,32 +453,18 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="outline" className="w-full justify-between">
-                      {newLinkOptions.expiresInDays
-                        ? `${newLinkOptions.expiresInDays} days`
-                        : "Never expires"}
+                      {expiryLabel(newLinkOptions.expiresInDays)}
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent>
-                    <DropdownMenuItem
-                      onClick={() => setNewLinkOptions((o) => ({ ...o, expiresInDays: undefined }))}
-                    >
-                      Never expires
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => setNewLinkOptions((o) => ({ ...o, expiresInDays: 1 }))}
-                    >
-                      1 day
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => setNewLinkOptions((o) => ({ ...o, expiresInDays: 7 }))}
-                    >
-                      7 days
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      onClick={() => setNewLinkOptions((o) => ({ ...o, expiresInDays: 30 }))}
-                    >
-                      30 days
-                    </DropdownMenuItem>
+                    {[undefined, 1, 7, 30].map((days) => (
+                      <DropdownMenuItem
+                        key={expiryLabel(days)}
+                        onClick={() => setNewLinkOptions((o) => ({ ...o, expiresInDays: days }))}
+                      >
+                        {expiryLabel(days)}
+                      </DropdownMenuItem>
+                    ))}
                   </DropdownMenuContent>
                 </DropdownMenu>
                 <Input
@@ -528,39 +521,15 @@ export function ShareDialog({ videoId, open, onOpenChange }: ShareDialogProps) {
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
-                    <Button
+                    <LinkActions
+                      id={link.token}
+                      path={`/share/${link.token}`}
+                      label="restricted link"
                       variant="ghost"
-                      size="icon"
-                      onClick={() => void handleCopyLink(link.token)}
-                      aria-label="Copy restricted link"
-                    >
-                      {copiedId === link.token ? (
-                        <Check className="h-4 w-4 text-[#2d5a2d]" />
-                      ) : (
-                        <Copy className="h-4 w-4" />
-                      )}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => void handleCopyLink(link.token, true)}
-                      aria-label="Copy restricted link with title"
-                      title="Copy with title"
-                    >
-                      {copiedId === `${link.token}:title` ? (
-                        <Check className="h-4 w-4 text-[#2d5a2d]" />
-                      ) : (
-                        <ClipboardType className="h-4 w-4" />
-                      )}
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => window.open(`/share/${link.token}`, "_blank")}
-                      aria-label="Open restricted link"
-                    >
-                      <ExternalLink className="h-4 w-4" />
-                    </Button>
+                      checkClassName="text-[#2d5a2d]"
+                      copiedId={copiedId}
+                      onCopy={copyLink}
+                    />
                     {canManageSharing ? (
                       <Button
                         variant="ghost"

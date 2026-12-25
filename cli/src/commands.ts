@@ -147,9 +147,10 @@ const commands = {
   },
 } satisfies Record<string, CommandInfo>;
 
-const table: Record<string, CommandInfo> = commands;
+type Command = keyof typeof commands;
 
-export const isCommand = (value: string) => Object.hasOwn(table, value);
+// Own entries only, so a name like "constructor" is just an unknown command.
+export const isCommand = (value: string): value is Command => Object.hasOwn(commands, value);
 
 const examples = `Example: upload a cut to a folder by its path
   lawn upload ./cut.mp4 --folder "Campaigns/Spring launch"
@@ -179,15 +180,14 @@ Agent guide: lawn skill · ${resources()}
 Help: lawn <command> --help · Version: lawn --version`;
 
   if (!name) {
-    const list = Object.entries(table)
+    const list = Object.entries(commands)
       .map(([key, info]) => `  ${key.padEnd(15)} ${info.help}`)
       .join("\n");
     return `lawn: video review from the terminal\n\nRun lawn login once, then lawn whoami.\n\n${list}\n\n${examples}\n\n${guide}`;
   }
 
-  // Own entries only, so a name like "constructor" is just an unknown command.
-  const info = isCommand(name) ? table[name] : undefined;
-  if (!info) return help();
+  if (!isCommand(name)) return help();
+  const info: CommandInfo = commands[name];
   const options = info.flags.map((key) => {
     const flag = flags[key];
     const short = "short" in flag ? `-${flag.short}, ` : "";
@@ -198,18 +198,8 @@ Help: lawn <command> --help · Version: lawn --version`;
     .join("\n\n");
 }
 
-const positionalCounts: Record<string, { min: number; max: number }> = {
-  comment: { min: 2, max: 2 },
-  version: { min: 2, max: 2 },
-  move: { min: 1, max: 100 },
-  delete: { min: 1, max: 100 },
-  upload: { min: 1, max: 100 },
-};
-
-export function parse(name: string, args: string[]) {
-  const info = table[name];
-  if (!info) throw new Error("Unknown command. Run lawn --help.");
-
+export function parse(name: Command, args: string[]) {
+  const info: CommandInfo = commands[name];
   const { positionals, values } = parseArgs({ args, options: flags, allowPositionals: true });
   const allowed: readonly string[] = info.flags;
   for (const [key, value] of Object.entries(values)) {
@@ -219,8 +209,8 @@ export function parse(name: string, args: string[]) {
   }
 
   const expected = info.args.split(" ").filter(Boolean).length;
-  const count = positionalCounts[name] ?? { min: expected, max: expected };
-  if (positionals.length < count.min || positionals.length > count.max) {
+  const most = info.args.endsWith("...") ? 100 : expected;
+  if (positionals.length < expected || positionals.length > most) {
     throw new Error(`Usage: lawn ${name} ${info.args}`.trim() + `. See lawn ${name} --help.`);
   }
   return { positionals, values };

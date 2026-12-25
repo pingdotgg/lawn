@@ -23,7 +23,6 @@ import { MoveProjectDialog } from "@/components/projects/MoveProjectDialog";
 import { useTeamData } from "./-team.data";
 import { DashboardHeader } from "@/components/DashboardHeader";
 import { useMoveActions } from "@/lib/dnd/useMoveActions";
-import { useFolderDropTarget } from "@/lib/dnd/useFolderDropTarget";
 import type { DragPayload } from "@/lib/dnd/payload";
 import { DashboardSortControl } from "@/components/DashboardSortControl";
 import { sortDashboardItems } from "@/lib/dashboardSort";
@@ -31,10 +30,9 @@ import { useDashboardSort } from "@/lib/useDashboardSort";
 import { useRegisterPaletteCommands, type PaletteCommand } from "@/lib/commandPalette";
 
 export default function TeamPage() {
-  const params = useParams({ strict: false });
+  const { teamSlug = "" } = useParams({ strict: false });
   const navigate = useNavigate({});
   const pathname = useLocation().pathname;
-  const teamSlug = typeof params.teamSlug === "string" ? params.teamSlug : "";
 
   const { context, team, projects, billing, isHeld } = useTeamData({ teamSlug });
   const createProject = useMutation(api.projects.create);
@@ -50,26 +48,13 @@ export default function TeamPage() {
     });
   };
 
-  // Auto-dismiss the drop error, matching the share-toast behavior.
   useEffect(() => {
     if (!dndError) return;
     const timeout = window.setTimeout(() => setDndError(null), 3000);
     return () => window.clearTimeout(timeout);
   }, [dndError]);
 
-  // Empty background of the team grid = move a folder to the top level.
   const teamId = team?._id;
-  const canCreateProjectRef = team?.role !== "viewer";
-  const {
-    ref: gridDropRef,
-    isDraggedOver: gridDraggedOver,
-    canDropHere: gridCanDrop,
-  } = useFolderDropTarget<HTMLDivElement>({
-    disabled: !teamId || !canCreateProjectRef,
-    targetProjectId: undefined, // top level
-    teamId: teamId as Id<"teams">,
-    onMove: (payload) => handleDropMove(payload, undefined),
-  });
 
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [memberDialogOpen, setMemberDialogOpen] = useState(false);
@@ -89,15 +74,14 @@ export default function TeamPage() {
     }
   }, [shouldCanonicalize, context, navigate]);
 
-  const isLoadingData =
-    context === undefined || billing === undefined || projects === undefined || shouldCanonicalize;
+  const isLoadingData = context === undefined || shouldCanonicalize;
 
-  const paletteCanCreateFolder =
-    team?.role !== undefined && team.role !== "viewer" && Boolean(billing?.hasActiveSubscription);
-  const paletteCanInvite = team?.role === "owner" || team?.role === "admin";
+  const canManageMembers = team?.role === "owner" || team?.role === "admin";
+  const hasActiveSubscription = billing?.hasActiveSubscription ?? false;
+  const canCreateProject = team?.role !== "viewer" && hasActiveSubscription;
   const paletteCommands = useMemo<PaletteCommand[]>(
     () => [
-      ...(paletteCanCreateFolder
+      ...(canCreateProject
         ? [
             {
               id: "new-folder",
@@ -108,7 +92,7 @@ export default function TeamPage() {
             },
           ]
         : []),
-      ...(paletteCanInvite
+      ...(canManageMembers
         ? [
             {
               id: "invite-member",
@@ -120,11 +104,10 @@ export default function TeamPage() {
           ]
         : []),
     ],
-    [paletteCanCreateFolder, paletteCanInvite],
+    [canCreateProject, canManageMembers],
   );
   useRegisterPaletteCommands(paletteCommands);
 
-  // Not found state
   if (context === null) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -167,15 +150,11 @@ export default function TeamPage() {
     }
   };
 
-  const canManageMembers = team?.role === "owner" || team?.role === "admin";
-  const hasActiveSubscription = billing?.hasActiveSubscription ?? false;
-  const canCreateProject = team?.role !== "viewer" && hasActiveSubscription;
   const canAccessBilling = team?.role === "owner";
-  const billingPath = team ? teamSettingsPath(team.slug) : null;
+  const goToBilling = () => navigate({ to: teamSettingsPath(team.slug) });
 
   return (
     <div className="flex h-full flex-col">
-      {/* Header */}
       <DashboardHeader paths={[{ label: team?.slug ?? "team" }]}>
         <DashboardSortControl value={sort} onChange={setSort} />
         {canCreateProject && (
@@ -186,7 +165,6 @@ export default function TeamPage() {
         )}
       </DashboardHeader>
 
-      {/* Content */}
       <div className="flex-1 overflow-auto p-6">
         {!isLoadingData && !hasActiveSubscription && canAccessBilling && (
           <Card className="mb-6 border-[#1a1a1a]">
@@ -198,13 +176,7 @@ export default function TeamPage() {
               </CardDescription>
             </CardHeader>
             <CardContent>
-              <Button
-                variant="primary"
-                onClick={() => {
-                  if (!billingPath) return;
-                  navigate({ to: billingPath });
-                }}
-              >
+              <Button variant="primary" onClick={goToBilling}>
                 Go to Billing
               </Button>
             </CardContent>
@@ -234,14 +206,7 @@ export default function TeamPage() {
               )}
               {!canCreateProject && canAccessBilling && (
                 <CardContent>
-                  <Button
-                    variant="primary"
-                    className="w-full"
-                    onClick={() => {
-                      if (!billingPath) return;
-                      navigate({ to: billingPath });
-                    }}
-                  >
+                  <Button variant="primary" className="w-full" onClick={goToBilling}>
                     Go to Billing
                   </Button>
                 </CardContent>
@@ -250,13 +215,9 @@ export default function TeamPage() {
           </div>
         ) : (
           <div
-            ref={gridDropRef}
             className={cn(
               "grid grid-cols-1 gap-4 transition-opacity duration-300 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4",
               isLoadingData ? "opacity-0" : "opacity-100",
-              gridDraggedOver &&
-                gridCanDrop &&
-                "outline-2 outline-offset-4 outline-[#2d5a2d] outline-dashed",
             )}
           >
             {sortedProjects.map((project) => (
@@ -270,12 +231,7 @@ export default function TeamPage() {
                 dnd={
                   teamId
                     ? {
-                        teamId,
                         currentParentId: undefined,
-                        // `folders` is intentionally omitted: the team root only
-                        // renders root folders, so a folder's own descendants are
-                        // never visible here as drop targets. `projects.move`
-                        // still enforces the cycle guard server-side.
                         disabled: !canCreateProject,
                         onDropMove: handleDropMove,
                       }

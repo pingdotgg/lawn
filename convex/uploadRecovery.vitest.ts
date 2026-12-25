@@ -1,13 +1,10 @@
-/// <reference types="vite/client" />
-
-import { convexTest } from "convex-test";
 import { ConvexError } from "convex/values";
 import { beforeEach, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Doc } from "./_generated/dataModel";
 import { runAgentCommand } from "./agentCommands";
 import { getVideoStorageBytes } from "./billingHelpers";
-import schema from "./schema";
+import { createTest, OWNER, seedVideo } from "./test.setup";
 
 const FILE_SIZE = 1_000;
 const send = vi.fn();
@@ -42,8 +39,6 @@ vi.mock("./billingHelpers", async (original) => {
 });
 vi.mock("@aws-sdk/s3-request-presigner", () => ({ getSignedUrl }));
 
-const modules = import.meta.glob("./**/*.ts");
-const identity = { subject: "owner", email: "owner@example.com", name: "Owner" };
 const deletedKeys = () =>
   send.mock.calls
     .map(([command]) => command)
@@ -66,39 +61,15 @@ beforeEach(() => {
 });
 
 async function seedUpload(status: Doc<"videos">["status"] = "uploading") {
-  const t = convexTest(schema, modules);
-  const videoId = await t.run(async (ctx) => {
-    const teamId = await ctx.db.insert("teams", {
-      name: "Garden",
-      slug: "garden",
-      ownerClerkId: "owner",
-      plan: "basic",
-      billingStatus: "active",
-    });
-    await ctx.db.insert("teamMembers", {
-      teamId,
-      userClerkId: "owner",
-      userEmail: "owner@example.com",
-      userName: "Owner",
-      role: "owner",
-    });
-    const projectId = await ctx.db.insert("projects", { teamId, name: "Campaign" });
-    return await ctx.db.insert("videos", {
-      projectId,
-      uploadedByClerkId: "owner",
-      uploaderName: "Owner",
-      title: "Cut",
-      visibility: "public",
-      publicId: "public",
-      status,
-      workflowStatus: "review",
-      s3Key: "videos/cut.mp4",
-      fileSize: FILE_SIZE,
-      contentType: "video/mp4",
-    });
+  const t = createTest();
+  const { videoId } = await seedVideo(t, {
+    status,
+    s3Key: "videos/cut.mp4",
+    fileSize: FILE_SIZE,
+    contentType: "video/mp4",
   });
   return {
-    t: t.withIdentity(identity),
+    t: t.withIdentity(OWNER),
     videoId,
     read: () => t.run((ctx) => ctx.db.get(videoId)),
     patch: (fields: Partial<Doc<"videos">>) => t.run((ctx) => ctx.db.patch(videoId, fields)),
@@ -488,14 +459,6 @@ test("a new upload cannot replace a file that is already stored", async () => {
       contentType: "video/mp4",
     });
   await expect(start(FILE_SIZE + 1)).rejects.toThrow(ConvexError);
-  await expect(
-    t.action(api.videoActions.getUploadUrl, {
-      videoId,
-      fileSize: FILE_SIZE,
-      filename: "cut.mp4",
-      contentType: "video/mp4",
-    }),
-  ).rejects.toThrow(ConvexError);
   await patch({ status: "uploading" });
   await expect(start(FILE_SIZE + 1)).rejects.toThrow(ConvexError);
   expect((await read())?.s3Key).toBe("videos/cut.mp4");

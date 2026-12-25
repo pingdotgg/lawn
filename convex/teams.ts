@@ -1,8 +1,16 @@
 import { ConvexError, v } from "convex/values";
 import { internalMutation, mutation, query } from "./functions";
-import { requireActor, requireTeamAccess, sessionActor } from "./auth";
+import {
+  findMembership,
+  findTeamBySlug,
+  requireActor,
+  requireTeamAccess,
+  sessionActor,
+} from "./auth";
 import { DELETE_WITH_SUBSCRIPTION_MESSAGE, getTeamSubscriptionState } from "./billingHelpers";
-import { deleteVideoAndDependents } from "./videos";
+import { DELETE_BATCH_DOCS } from "./projects";
+import { generateOpaqueToken } from "./security";
+import { deleteVideoAndDependentsBatch } from "./videos";
 
 function normalizedEmail(value: string) {
   return value.trim().toLowerCase();
@@ -16,15 +24,6 @@ function generateSlug(name: string): string {
     .substring(0, 50);
 }
 
-function generateToken(): string {
-  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-  let result = "";
-  for (let i = 0; i < 32; i++) {
-    result += chars.charAt(Math.floor(Math.random() * chars.length));
-  }
-  return result;
-}
-
 export const create = mutation({
   args: {
     name: v.string(),
@@ -32,20 +31,10 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const actor = requireActor(ctx.actor);
 
-    let slug = generateSlug(args.name);
-    let existingWithSlug = await ctx.db
-      .query("teams")
-      .withIndex("by_slug", (q) => q.eq("slug", slug))
-      .unique();
-
-    let counter = 1;
-    while (existingWithSlug) {
-      slug = `${generateSlug(args.name)}-${counter}`;
-      existingWithSlug = await ctx.db
-        .query("teams")
-        .withIndex("by_slug", (q) => q.eq("slug", slug))
-        .unique();
-      counter++;
+    const baseSlug = generateSlug(args.name);
+    let slug = baseSlug;
+    for (let counter = 1; await findTeamBySlug(ctx, slug); counter++) {
+      slug = `${baseSlug}-${counter}`;
     }
 
     const teamId = await ctx.db.insert("teams", {
@@ -94,68 +83,6 @@ export const list = query({
   },
 });
 
-export const listWithProjects = query({
-  args: {},
-  handler: async (ctx) => {
-    const actor = ctx.actor;
-    if (!actor) return [];
-
-    const memberships = await ctx.db
-      .query("teamMembers")
-      .withIndex("by_user", (q) => q.eq("userClerkId", actor.userId))
-      .collect();
-
-    const teams = await Promise.all(
-      memberships.map(async (membership) => {
-        const team = await ctx.db.get(membership.teamId);
-        if (!team) return null;
-
-        // Only root folders show on the dashboard home; nested folders are
-        // reached by drilling into their parent.
-        const projects = await ctx.db
-          .query("projects")
-          .withIndex("by_team_and_parent", (q) =>
-            q.eq("teamId", team._id).eq("parentId", undefined),
-          )
-          .collect();
-
-        // Get video + subfolder counts for each root folder. Counts are capped
-        // at 100 via .take(101) so a folder with thousands of items doesn't
-        // materialize them all just to read .length.
-        const projectsWithCounts = await Promise.all(
-          projects.map(async (project) => {
-            const videoPage = await ctx.db
-              .query("videos")
-              .withIndex("by_project_and_superseded_by_video_id", (q) =>
-                q.eq("projectId", project._id).eq("supersededByVideoId", undefined),
-              )
-              .order("desc")
-              .take(101);
-            const subfolderPage = await ctx.db
-              .query("projects")
-              .withIndex("by_team_and_parent", (q) =>
-                q.eq("teamId", team._id).eq("parentId", project._id),
-              )
-              .take(101);
-            return {
-              ...project,
-              videoCount: videoPage.length === 101 ? 100 : videoPage.length,
-              lastUploadedAt: videoPage[0]?._creationTime,
-              subfolderCount: subfolderPage.length === 101 ? 100 : subfolderPage.length,
-              videoCountIsCapped: videoPage.length === 101,
-              subfolderCountIsCapped: subfolderPage.length === 101,
-            };
-          }),
-        );
-
-        return { ...team, role: membership.role, projects: projectsWithCounts };
-      }),
-    );
-
-    return teams.filter((t): t is NonNullable<typeof t> => Boolean(t));
-  },
-});
-
 export const get = query({
   args: { teamId: v.id("teams") },
   handler: async (ctx, args) => {
@@ -171,16 +98,10 @@ export const getMembers = query({
   handler: async (ctx, args) => {
     await requireTeamAccess(ctx, ctx.actor, args.teamId);
 
-    const memberships = await ctx.db
+    return await ctx.db
       .query("teamMembers")
       .withIndex("by_team", (q) => q.eq("teamId", args.teamId))
       .collect();
-
-    return memberships.map((membership) => ({
-      ...membership,
-      _id: membership._id,
-      membershipId: membership._id,
-    }));
   },
 });
 
@@ -192,10 +113,7 @@ export const update = mutation({
   handler: async (ctx, args) => {
     await requireTeamAccess(ctx, ctx.actor, args.teamId, "admin");
 
-    const updates: Partial<{ name: string }> = {};
-    if (args.name) updates.name = args.name;
-
-    await ctx.db.patch(args.teamId, updates);
+    if (args.name) await ctx.db.patch(args.teamId, { name: args.name });
   },
 });
 
@@ -230,7 +148,7 @@ export const inviteMember = mutation({
       await ctx.db.delete(existingInvite._id);
     }
 
-    const token = generateToken();
+    const token = generateOpaqueToken(32);
     const expiresAt = Date.now() + 7 * 24 * 60 * 60 * 1000; // 7 days
 
     await ctx.db.insert("teamInvites", {
@@ -283,12 +201,7 @@ export const acceptInvite = mutation({
       throw new Error("Invite is for a different email address");
     }
 
-    const existingMembership = await ctx.db
-      .query("teamMembers")
-      .withIndex("by_team_and_user", (q) =>
-        q.eq("teamId", invite.teamId).eq("userClerkId", actor.userId),
-      )
-      .unique();
+    const existingMembership = await findMembership(ctx, invite.teamId, actor.userId);
 
     if (existingMembership) {
       throw new Error("You are already a member of this team");
@@ -346,11 +259,7 @@ export const removeMember = mutation({
       ctx.db.get(args.membershipId),
     ]);
 
-    if (!team || !membership) {
-      throw new Error("User is not a member of this team");
-    }
-
-    if (membership.teamId !== team._id) {
+    if (!team || !membership || membership.teamId !== team._id) {
       throw new Error("User is not a member of this team");
     }
 
@@ -359,7 +268,7 @@ export const removeMember = mutation({
     }
 
     if (membership.userClerkId === actor.userId) {
-      throw new Error("Cannot remove yourself. Use leave instead.");
+      throw new Error("Cannot remove yourself.");
     }
 
     await ctx.db.delete(membership._id);
@@ -392,22 +301,6 @@ export const updateMemberRole = mutation({
   },
 });
 
-export const leave = mutation({
-  args: { teamId: v.id("teams") },
-  handler: async (ctx, args) => {
-    const { actor, membership } = await requireTeamAccess(ctx, ctx.actor, args.teamId);
-
-    const team = await ctx.db.get(args.teamId);
-    if (!team) return;
-
-    if (team.ownerClerkId === actor.userId) {
-      throw new Error("Team owner cannot leave. Transfer ownership first.");
-    }
-
-    await ctx.db.delete(membership._id);
-  },
-});
-
 /** Deletes a team's data. Only `billing.deleteTeam` calls this, after checking Stripe. */
 export const deleteTeamData = internalMutation({
   args: { teamId: v.id("teams") },
@@ -420,7 +313,6 @@ export const deleteTeamData = internalMutation({
       throw new Error(DELETE_WITH_SUBSCRIPTION_MESSAGE);
     }
 
-    // Delete all team members
     const members = await ctx.db
       .query("teamMembers")
       .withIndex("by_team", (q) => q.eq("teamId", args.teamId))
@@ -429,7 +321,6 @@ export const deleteTeamData = internalMutation({
       await ctx.db.delete(member._id);
     }
 
-    // Delete all invites
     const invites = await ctx.db
       .query("teamInvites")
       .withIndex("by_team", (q) => q.eq("teamId", args.teamId))
@@ -452,7 +343,10 @@ export const deleteTeamData = internalMutation({
         .collect();
 
       for (const video of videos) {
-        await deleteVideoAndDependents(ctx, video._id);
+        let done = false;
+        while (!done) {
+          ({ done } = await deleteVideoAndDependentsBatch(ctx, video._id, DELETE_BATCH_DOCS));
+        }
       }
 
       await ctx.db.delete(project._id);
