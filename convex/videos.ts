@@ -1315,20 +1315,8 @@ export const reconcileUploadedObjectMetadata = internalMutation({
       throw new Error("Project not found");
     }
 
-    const actualSize = Number.isFinite(args.fileSize) ? Math.max(0, args.fileSize) : 0;
-    const sizeDelta = actualSize - getVideoStorageBytes(video);
-
-    let error: string | undefined;
-    try {
-      // Also without new bytes: a retry must not get a file past a limit the team is already over.
-      await assertTeamCanStoreBytes(ctx, project.teamId, sizeDelta);
-    } catch (caught) {
-      if (!(caught instanceof ConvexError) || typeof caught.data !== "string") throw caught;
-      error = caught.data;
-    }
-
     await ctx.db.patch(args.videoId, {
-      fileSize: actualSize,
+      fileSize: Number.isFinite(args.fileSize) ? Math.max(0, args.fileSize) : 0,
       contentType: args.contentType,
       s3MultipartUploadId: undefined,
       s3MultipartPartSizeBytes: undefined,
@@ -1336,6 +1324,15 @@ export const reconcileUploadedObjectMetadata = internalMutation({
       // Keeps the stale-upload sweep away. While processing, this field is the attempt's proof.
       ...(video.status === "uploading" ? { uploadUpdatedAt: Date.now() } : {}),
     });
+
+    let error: string | undefined;
+    try {
+      // The size above counts already. This also stops a retry while the team is over its limit.
+      await assertTeamCanStoreBytes(ctx, project.teamId, 0);
+    } catch (caught) {
+      if (!(caught instanceof ConvexError) || typeof caught.data !== "string") throw caught;
+      error = caught.data;
+    }
     if (error !== undefined) {
       await keepUploadedFile(ctx, video, error);
       return { error };

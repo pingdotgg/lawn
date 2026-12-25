@@ -420,7 +420,8 @@ export default function VideoPage() {
   const shouldRequestOriginalPlayback = shouldRequestDashboardOriginalPlayback({
     preferredSource,
     videoStatus: video?.status,
-    hasOriginalFile: Boolean(video?.s3Key),
+    // While processing, the server serves the file once it has checked it and started Mux.
+    hasOriginalFile: Boolean(video?.s3Key && (video.status !== "processing" || video.muxAssetId)),
   });
   const isLoadingOriginalPlayback =
     loadingOriginalPlaybackRequest &&

@@ -564,3 +564,28 @@ test("a multipart upload that completes meanwhile is not replaced or given up", 
     expect(await read()).toMatchObject({ status: "uploading", s3Key: "videos/cut.mp4" });
   }
 });
+
+test("the original cannot be downloaded before the server has accepted it", async () => {
+  storedBytes = 50 * FILE_SIZE;
+  storageLimit = 10 * FILE_SIZE;
+  const { t, videoId } = await seedUpload("failed");
+  const download = () => t.action(api.videoActions.getOriginalPlaybackUrl, { videoId });
+  duringStorageCall("HeadObjectCommand", async () => {
+    await expect(download()).rejects.toThrow();
+  });
+  await expect(t.action(api.videoActions.markUploadComplete, { videoId })).rejects.toThrow(
+    "Storage limit reached.",
+  );
+
+  storageLimit = Infinity;
+  await t.action(api.videoActions.markUploadComplete, { videoId });
+  expect((await download()).url).toBeTruthy();
+});
+
+test("a file smaller than declared is checked at its real size", async () => {
+  storedBytes = FILE_SIZE / 2;
+  storageLimit = FILE_SIZE - 1;
+  const { t, videoId, read } = await seedUpload();
+  await t.action(api.videoActions.markUploadComplete, { videoId });
+  expect(await read()).toMatchObject({ status: "processing", fileSize: storedBytes });
+});

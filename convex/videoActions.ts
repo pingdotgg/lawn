@@ -1115,7 +1115,10 @@ export const getOriginalPlaybackUrl = action({
       videoId: args.videoId,
     });
 
-    if (!video?.s3Key || video.status === "uploading" || video.status === "failed") {
+    // An asset means the file passed the size, type and storage limit checks.
+    const isAccepted =
+      video?.status === "ready" || (video?.status === "processing" && video.muxAssetId);
+    if (!video?.s3Key || !isAccepted) {
       throw new Error("Original bucket file not found for this video");
     }
 
