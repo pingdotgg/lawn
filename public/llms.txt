@@ -1,0 +1,25 @@
+# lawn
+
+> Video review platform for creative teams. Teams upload video cuts, manage versions, leave timestamped comments, set review status and share links.
+
+lawn has a CLI and a hosted MCP server. Both act as the signed-in user with the access level they approve (full access or read-only).
+
+## Guide
+
+- [Agent guide](https://lawn.video/skill.md): Common commands, login flow, upload recovery and permission rules. Run `lawn <command> --help` for the full reference. `lawn skill` prints the copy bundled with the installed CLI, which can be older than the copy on the site.
+
+## CLI
+
+- [CLI installer](https://lawn.video/install.sh): Installs the `lawn` binary to `~/.local/bin` on macOS and Linux (including WSL) via `curl -fsSL https://lawn.video/install.sh | sh`.
+
+`lawn login` prints an approval URL on stderr and stays running until the user approves full access or read-only access in their browser. The CLI supports all commands, including local video uploads, new versions and downloads.
+
+## MCP
+
+- [Hosted MCP server](https://lawn.video/mcp): Remote MCP endpoint with OAuth sign-in. Exposes the same browse, review, share and folder tools as the CLI. Local file uploads require the CLI.
+
+## Optional
+
+- [Home](https://lawn.video/)
+- [Pricing](https://lawn.video/pricing)
+- [Source and agent architecture](https://github.com/pingdotgg/lawn/blob/main/docs/agents.md)

@@ -5,13 +5,14 @@ description: Work with a team's videos on lawn, the video review platform. Use w
 
 # lawn
 
-Use the `lawn` CLI, or the same commands as tools on the hosted MCP server. `lawn --help` lists commands and `lawn <command> --help` describes each one. `lawn skill` prints this guide.
+Use the `lawn` CLI, or the same commands as tools on the hosted MCP server at `https://lawn.video/mcp`. `lawn --help` lists commands and `lawn <command> --help` describes each one. `lawn skill` prints this guide.
 
-Commands print JSON on stdout and errors as JSON on stderr with a nonzero exit. Ids come from earlier output. A lawn dashboard URL works anywhere an id does.
+Commands print JSON on stdout and errors as JSON on stderr with a nonzero exit. Ids come from earlier output. A lawn dashboard URL works anywhere a video or folder id does (watch and share URLs do not).
 
 ## Connect once
 
-- If the CLI is missing and you are allowed to install it: `curl -fsSL https://lawn.video/install.sh | sh`. Use `~/.local/bin/lawn` if it is not on `PATH`.
+- If the CLI is missing and you are allowed to install it (macOS and Linux, including WSL): `curl -fsSL https://lawn.video/install.sh | sh`. Use `~/.local/bin/lawn` if it is not on `PATH`.
+- For an MCP client instead of the CLI, connect to `https://lawn.video/mcp` (OAuth sign-in). Tool names use underscores (`update_folder`, `delete_comment`), and uploads are CLI only.
 - Run `lawn whoami`. If it says to log in, start `lawn login`, send the user the approval URL it prints on stderr right away, and keep that process running until they approve. Never ask for passwords or tokens.
 - The user picks full access or read-only when they approve. `whoami` shows which one you got. With read-only, every command that changes something is refused. Use `lawn login --read-only` when you only need to look.
 - You act as the user. Comments and uploads carry their name, and their role in each team limits what you can do.
@@ -53,9 +54,9 @@ lawn download <video> --dir ./originals
 - `--folder` takes a path, a folder id or a dashboard URL. A path starts at the team's top level and names every folder down to the destination, exactly as written. The folder has to exist. `lawn mkdir` creates one folder at a time, so for a nested one pass its name and `--parent <folder>`, not the whole path. In `lawn search` results a folder's `path` is where it sits, so add its `title` to get the folder itself. Add `--team <slug>` if you belong to several teams.
 - `upload` prints `{"uploaded":[{"id","status","url","folder",…}]}`, one entry per file. With `--resume` it prints just the video. Local files are all checked before anything is sent. If one fails after that, the error lists what was already `uploaded` and which file `failed`; the files after it were not tried. When the error names a recovery command, run that for the failed file, because uploading it again would make a second video.
 - Formats: mp4, m4v, mov, webm, mkv. Up to 75 GiB. Uploading needs an active team subscription and free storage.
-- Large files upload in parts. If an upload fails, the error prints the exact command to recover: `lawn retry <video>` restarts processing, and `lawn upload --resume <video> -- <file>` sends whatever is missing.
+- Large files upload in parts. If a multipart upload fails, or any upload fails after the file was sent, the error prints a recovery command: `lawn retry <video>` restarts processing without re-uploading when the file is already stored, and `lawn upload --resume <video> -- <file>` sends whatever is missing. If a single-file upload fails while sending, it is aborted and the error has no recovery command. Upload it again.
 - After upload the video is `processing` until playback is ready. Check with `lawn video <video>`.
-- `download` saves the original file and never overwrites. Uploads are CLI only: the hosted MCP server cannot read local files.
+- `download` saves the original file in the CLI and never overwrites (on MCP it returns a temporary 10-minute URL). Uploads are CLI only: the hosted MCP server cannot read local files.
 
 ## Share
 

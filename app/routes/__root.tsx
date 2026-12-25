@@ -27,6 +27,7 @@ export const Route = createRootRoute({
         crossOrigin: "anonymous",
       },
       { rel: "stylesheet", href: appCss },
+      { rel: "help", type: "text/markdown", href: "/skill.md", title: "lawn agent guide" },
       { rel: "icon", type: "image/svg+xml", href: "/grass-logo.svg?v=4" },
       { rel: "icon", type: "image/x-icon", href: "/favicon.ico?v=4" },
       { rel: "shortcut icon", href: "/favicon.ico?v=4" },
@@ -74,6 +75,17 @@ function RootComponent() {
       <body className="h-full antialiased" suppressHydrationWarning>
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         <Outlet />
+        {/* For agents that fetch a lawn URL: every page but the marketing ones is an
+            empty shell until its JavaScript runs. In the body, not only in the head,
+            because tools that turn HTML into text drop the head. */}
+        <noscript>
+          <p>
+            lawn is a video review app and requires JavaScript in the browser. For terminal or agent
+            access, lawn has a CLI, a hosted MCP server at{" "}
+            <a href="https://lawn.video/mcp">https://lawn.video/mcp</a>, and an agent guide at{" "}
+            <a href="https://lawn.video/skill.md">https://lawn.video/skill.md</a>.
+          </p>
+        </noscript>
         <Scripts />
       </body>
     </html>
