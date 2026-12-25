@@ -137,8 +137,9 @@ export function isProcessingRetryError(error: unknown) {
   return error instanceof ProcessingRetryError;
 }
 
-// Once every byte is uploaded, the server rejects a file for good only with a ConvexError.
-// Anything else (a Mux outage, a lost connection) leaves the stored file usable. Production
+// Once every byte is uploaded, the server sends a ConvexError only when trying again right away
+// cannot help: the file is unusable, or the team has no room for it. Anything else (a Mux outage,
+// a lost connection) can be retried with the stored file. Production
 // hides the text of plain errors, so never tell the two apart by message.
 export async function startProcessing(
   markUploadComplete: VideoUploadActions["markUploadComplete"],
@@ -570,10 +571,8 @@ async function uploadMultipartFile(args: {
   if (resumeSession && !canReuseResumeSession) {
     await deleteUploadResumeSession(resumeSession.videoId);
   }
-  const completedParts = mergeUploadedParts(
-    initiate.uploadedParts,
-    canReuseResumeSession ? resumeSession.completedParts : [],
-  );
+  // Only what storage lists right now. A part it does not have would make every completion fail.
+  const completedParts = mergeUploadedParts(initiate.uploadedParts);
   const completedMap = new Map(completedParts.map((part) => [part.partNumber, part.etag] as const));
 
   const pendingPartNumbers = Array.from(

@@ -11,6 +11,7 @@ type MuxData = {
   upload_id?: string;
   asset_id?: string;
   passthrough?: string;
+  created_at?: string | number;
   duration?: number;
   errors?: Array<{ message?: string }>;
   error?: { message?: string };
@@ -158,6 +159,7 @@ export const processWebhook = internalAction({
           await ctx.runMutation(internal.videos.setMuxAssetReference, {
             videoId,
             muxAssetId: assetId,
+            createdAt: Number(data.created_at) * 1000 || undefined,
           });
           console.log("Mapped Mux asset to video", {
             eventType,
@@ -239,7 +241,7 @@ export const processWebhook = internalAction({
             asset_id: assetId,
           });
 
-          if (!videoId) {
+          if (!videoId || !assetId) {
             console.error("Could not resolve video for Mux asset.errored", {
               eventType,
               ...eventSummary,
@@ -249,14 +251,15 @@ export const processWebhook = internalAction({
           }
 
           const errorMessage = getErrorMessage(data) ?? "Mux failed to process this asset.";
-          console.error("Marking video failed from Mux asset.errored", {
+          console.error("Mux asset errored", {
             eventType,
             videoId,
             assetId,
             errorMessage,
           });
-          await ctx.runMutation(internal.videos.markAsFailed, {
+          await ctx.runMutation(internal.videos.markMuxAssetAsFailed, {
             videoId,
+            muxAssetId: assetId,
             uploadError: errorMessage,
           });
           break;
@@ -268,37 +271,6 @@ export const processWebhook = internalAction({
             eventType,
             ...eventSummary,
             assetId,
-          });
-          break;
-        }
-
-        case "video.upload.cancelled":
-        case "video.upload.errored": {
-          const uploadId = asString(data.id) ?? asString(data.upload_id);
-          const videoId = await resolveVideoIdFromMuxRefs(ctx, {
-            ...data,
-            upload_id: uploadId,
-          });
-
-          if (!videoId) {
-            console.error("Could not resolve video for Mux upload failure", {
-              eventType,
-              ...eventSummary,
-              uploadId,
-            });
-            break;
-          }
-
-          const errorMessage = getErrorMessage(data) ?? "Mux upload failed or was cancelled.";
-          console.error("Marking video failed from Mux upload failure", {
-            eventType,
-            videoId,
-            uploadId,
-            errorMessage,
-          });
-          await ctx.runMutation(internal.videos.markAsFailed, {
-            videoId,
-            uploadError: errorMessage,
           });
           break;
         }
